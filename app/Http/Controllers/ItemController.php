@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Category;
 use App\Models\Item;
 use App\Models\Supplier;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -14,22 +15,24 @@ class ItemController extends Controller
 {
     private const CONDITIONS = ['baik', 'rusak', 'perbaikan'];
 
-    private function generateItemCode(): string
+    private function generateItemCodes(int $count): array
     {
-        $year = date('Y');
-        $prefix = 'BRG-' . $year . '-';
+        $prefix = 'BRG-' . date('Y') . '-';
 
-        $lastItem = Item::where('code', 'like', $prefix . '%')
+        $lastCode = Item::withTrashed()
+            ->where('code', 'like', $prefix . '%')
             ->orderByDesc('code')
+            ->lockForUpdate()
             ->value('code');
 
-        $lastNumber = $lastItem
-            ? (int) substr($lastItem, -4)
-            : 0;
+        $lastNumber = $lastCode ? (int) substr($lastCode, -4) : 0;
 
-        $nextNumber = $lastNumber + 1;
+        $codes = [];
+        for ($i = 1; $i <= $count; $i++) {
+            $codes[] = $prefix . str_pad($lastNumber + $i, 4, '0', STR_PAD_LEFT);
+        }
 
-        return $prefix . str_pad($nextNumber, 4, '0', STR_PAD_LEFT);
+        return $codes;
     }
     public function index(Request $request): View
     {
@@ -62,22 +65,46 @@ class ItemController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $validated = $request->validate([
-            'category_id' => ['required', 'exists:categories,id'],
-            'supplier_id' => ['nullable', 'exists:suppliers,id'],
+            'category_id'   => ['required', 'exists:categories,id'],
+            'supplier_id'   => ['nullable', 'exists:suppliers,id'],
             'received_date' => ['required', 'date'],
-            'name' => ['required', 'string', 'max:255'],
-            'description' => ['nullable', 'string'],
-            'unit' => ['required', 'string', 'max:20'],
-            'stock' => ['required', 'integer', 'min:0'],
-            'condition' => ['required', Rule::in(self::CONDITIONS)],
+
+            'items'               => ['required', 'array', 'min:1'],
+            'items.*.name'        => [
+                'required', 'string', 'max:255', 'distinct:ignore_case',
+            ],
+            'items.*.stock'       => ['required', 'integer', 'min:0'],
+            'items.*.unit'        => ['required', 'string', 'max:20'],
+            'items.*.condition'   => ['required', Rule::in(self::CONDITIONS)],
+            'items.*.description' => ['nullable', 'string'],
+        ], [
+            'items.*.name.distinct' => 'Nama barang tidak boleh sama dalam satu input.',
         ]);
-        $validated['user_id'] = $request->user()->id;
-        $validated['code'] = $this->generateItemCode();
-        Item::create($validated);
+
+        $count = DB::transaction(function () use ($validated, $request) {
+            $codes = $this->generateItemCodes(count($validated['items']));
+
+            foreach (array_values($validated['items']) as $i => $row) {
+                Item::create([
+                    'category_id'   => $validated['category_id'],
+                    'supplier_id'   => $validated['supplier_id'] ?? null,
+                    'received_date' => $validated['received_date'],
+                    'user_id'       => $request->user()->id,
+                    'code'          => $codes[$i],
+                    'name'          => $row['name'],
+                    'stock'         => $row['stock'],
+                    'unit'          => $row['unit'],
+                    'condition'     => $row['condition'],
+                    'description'   => $row['description'] ?? null,
+                ]);
+            }
+
+            return count($codes);
+        });
 
         return redirect()
             ->route('items.index')
-            ->with('success', 'Barang masuk berhasil dicatat.');
+            ->with('success', "{$count} barang masuk berhasil dicatat.");
     }
 
     public function show(Item $item): View

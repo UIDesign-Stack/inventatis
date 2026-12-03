@@ -10,7 +10,6 @@ return new class extends Migration
     {
         Schema::create('loans', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('teacher_id')->constrained()->restrictOnDelete();
             $table->foreignId('item_id')->constrained()->restrictOnDelete();
             $table->unsignedInteger('quantity');
             $table->date('loan_date');

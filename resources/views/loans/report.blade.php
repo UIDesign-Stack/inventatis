@@ -12,7 +12,7 @@
         : ($statusLabels[$statusFilter] ?? 'Semua Status');
 
     // Total barang hanya dari peminjaman yang disetujui (bukan pending / ditolak / dibatalkan)
-    $approvedQty = $loans->whereIn('status', ['approved', 'handed_over', 'returned'])->sum('quantity');
+    $approvedQty = $loans->whereIn('status', ['approved', 'handed_over', 'return_requested', 'returned'])->sum('quantity');
 
     // Jumlah transaksi per status
     $statusCounts = $loans->countBy('status');
@@ -27,7 +27,7 @@
                 <div>
                     <h1 class="h3 fw-bold mb-1">LAPORAN BARANG KELUAR / PEMINJAMAN</h1>
                     <p class="inv-page-sub mb-0">
-                        Laporan peminjaman barang oleh guru. Dapat difilter berdasarkan tanggal, guru, dan status.
+                        Laporan peminjaman barang. Dapat difilter berdasarkan tanggal, peminjam, dan status.
                     </p>
                 </div>
 
@@ -80,20 +80,20 @@
                             </div>
 
                             <div class="col-md-3">
-                                <label for="teacher_id" class="form-label">
-                                    Guru Penerima
+                                <label for="borrower_id" class="form-label">
+                                    Peminjam
                                 </label>
 
-                                <select name="teacher_id"
-                                    id="teacher_id"
+                                <select name="borrower_id"
+                                    id="borrower_id"
                                     class="form-select">
 
-                                    <option value="">Semua Guru</option>
+                                    <option value="">Semua Peminjam</option>
 
-                                    @foreach ($teachers as $teacher)
-                                        <option value="{{ $teacher->id }}"
-                                            @selected(request('teacher_id') == $teacher->id)>
-                                            {{ $teacher->name }}
+                                    @foreach ($borrowers as $borrower)
+                                        <option value="{{ $borrower->id }}"
+                                            @selected(request('borrower_id') == $borrower->id)>
+                                            {{ $borrower->name }}
                                         </option>
                                     @endforeach
 
@@ -173,7 +173,7 @@
                                     {{ number_format($approvedQty, 0, ',', '.') }}
                                 </div>
                                 <div class="inv-stat-note">
-                                    Akumulasi barang berstatus disetujui, dipinjam, dan dikembalikan
+                                    Akumulasi barang berstatus disetujui, dipinjam, menunggu pengembalian, dan dikembalikan
                                 </div>
                             </div>
 
@@ -236,10 +236,10 @@
 
                         <p>Status: {{ $statusFilterLabel }}</p>
 
-                        @if(request('teacher_id'))
+                        @if(request('borrower_id'))
                             <p>
-                                Guru Penerima:
-                                {{ $teachers->firstWhere('id', request('teacher_id'))?->name ?? '-' }}
+                                Peminjam:
+                                {{ $borrowers->firstWhere('id', request('borrower_id'))?->name ?? '-' }}
                             </p>
                         @endif
                     </div>
@@ -275,7 +275,7 @@
                                     <th width="9%">Kode Barang</th>
                                     <th width="15%">Nama Barang</th>
                                     <th width="9%">Kategori</th>
-                                    <th width="12%">Guru Penerima</th>
+                                    <th width="12%">Peminjam</th>
                                     <th width="6%">Jumlah</th>
                                     <th width="9%">Tgl Pinjam</th>
                                     <th width="9%">Tgl Kembali</th>
@@ -305,7 +305,7 @@
                                         </td>
 
                                         <td>
-                                            {{ $loan->teacher?->name ?? '-' }}
+                                            {{ $loan->creator?->name ?? '-' }}
                                         </td>
 
                                         <td class="text-center">

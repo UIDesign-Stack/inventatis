@@ -14,9 +14,9 @@ class Loan extends Model
     public const STATUS_HANDED_OVER = 'handed_over';
     public const STATUS_RETURNED = 'returned';
     public const STATUS_CANCELLED = 'cancelled';
+    public const STATUS_RETURN_REQUESTED = 'return_requested';
 
     protected $fillable = [
-        'teacher_id',
         'item_id',
         'quantity',
         'loan_date',
@@ -31,6 +31,8 @@ class Loan extends Model
         'returned_at',
         'returned_by',
         'return_note',
+        'return_requested_at',
+        'return_decision_note',
     ];
 
     protected $casts = [
@@ -39,22 +41,24 @@ class Loan extends Model
         'decided_at' => 'datetime',
         'handed_over_at' => 'datetime',
         'returned_at' => 'datetime',
+        'return_requested_at' => 'datetime',
     ];
-
-    public function teacher(): BelongsTo
-    {
-        return $this->belongsTo(Teacher::class);
-    }
 
     public function item(): BelongsTo
     {
         return $this->belongsTo(Item::class);
     }
 
-    /** Sarpras yang mencatat pengajuan guru */
+    /** Akun yang mengajukan peminjaman (tendik) */
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    /** Nama peminjam: akun yang mengajukan */
+    public function getBorrowerNameAttribute(): string
+    {
+        return $this->creator?->name ?? '-';
     }
 
     /** Sarpras yang memutuskan ACC / tolak / pending */
@@ -69,7 +73,7 @@ class Loan extends Model
         return $this->belongsTo(User::class, 'sarpras_id');
     }
 
-    /** Sarpras yang menerima pengembalian barang */
+    /** Sarpras yang menyetujui pengembalian barang */
     public function returner(): BelongsTo
     {
         return $this->belongsTo(User::class, 'returned_by');
@@ -91,10 +95,16 @@ class Loan extends Model
         return $this->status === self::STATUS_APPROVED;
     }
 
-    /** Barang sedang dipinjam guru (sudah diserahkan, belum kembali) */
+    /** Barang sedang dipinjam (sudah diserahkan, belum kembali) */
     public function isHandedOver(): bool
     {
         return $this->status === self::STATUS_HANDED_OVER;
+    }
+
+    /** Peminjam sudah mengajukan pengembalian, menunggu keputusan sarpras */
+    public function isReturnRequested(): bool
+    {
+        return $this->status === self::STATUS_RETURN_REQUESTED;
     }
 
     public function isReturned(): bool

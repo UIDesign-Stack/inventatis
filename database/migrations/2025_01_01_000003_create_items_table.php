@@ -21,7 +21,10 @@ return new class extends Migration
             $table->unsignedInteger('stock')->default(0);
             $table->enum('condition', ['baik', 'rusak', 'perbaikan'])->default('baik');
             $table->timestamps();
+            $table->softDeletes();
 
+            $table->unique(['category_id', 'name']);
+            $table->index('name');
             $table->index('received_date');
         });
     }

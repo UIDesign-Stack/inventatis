@@ -58,12 +58,14 @@ class UserController extends Controller
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'password' => ['required', 'confirmed', Password::defaults()],
+            'jabatan' => ['required', Rule::in(array_keys(User::JABATAN))],
             'role' => ['required', 'string', Rule::exists('roles', 'name')],
         ]);
 
         $user = User::create([
             'name' => $validated['name'],
             'email' => $validated['email'],
+            'jabatan' => $validated['jabatan'],
             'password' => Hash::make($validated['password']),
         ]);
 
@@ -95,12 +97,14 @@ class UserController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
+            'jabatan' => ['required', Rule::in(array_keys(User::JABATAN))],
             'role' => ['required', 'string', Rule::exists('roles', 'name')],
         ]);
 
         $user->update([
             'name' => $validated['name'],
             'email' => $validated['email'],
+            'jabatan' => $validated['jabatan'],
         ]);
 
         // Role sendiri tidak boleh diubah, supaya tidak terkunci dari menu ini

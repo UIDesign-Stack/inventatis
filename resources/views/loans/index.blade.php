@@ -4,28 +4,38 @@
 @php
     // Label dan varian warna (.inv-pill--*) untuk tiap status peminjaman
     $pills = [
-        'pending'     => ['Pending',      'warn'],
-        'approved'    => ['Disetujui',    'info'],
-        'rejected'    => ['Ditolak',      'bad'],
-        'handed_over' => ['Dipinjam',     'ok'],
-        'returned'    => ['Dikembalikan', 'dark'],
-        'cancelled'   => ['Dibatalkan',   'muted'],
+        'pending'          => ['Pending',                  'warn'],
+        'approved'         => ['Disetujui',                'info'],
+        'rejected'         => ['Ditolak',                  'bad'],
+        'handed_over'      => ['Dipinjam',                 'ok'],
+        'return_requested' => ['Menunggu pengembalian',    'warn'],
+        'returned'         => ['Dikembalikan',             'dark'],
+        'cancelled'        => ['Dibatalkan',               'muted'],
     ];
 
     $total = method_exists($loans, 'total') ? $loans->total() : null;
+
+    // Sarpras (pemutus) melihat semua data; tendik hanya miliknya
+    $isManager = auth()->user()->canAny(['loan.approve', 'return.approve']);
 @endphp
 
 <div class="container">
     <div class="inv-page-head">
         <div>
-            <h1 class="h3 mb-1">Data Peminjaman</h1>
-            <div class="inv-page-sub">Catat, setujui, dan pantau peminjaman barang oleh guru.</div>
+            <h1 class="h3 mb-1">{{ $isManager ? 'Data Peminjaman' : 'Peminjaman Saya' }}</h1>
+            <div class="inv-page-sub">
+                @if ($isManager)
+                    Setujui atau tolak pengajuan peminjaman dan pengembalian barang oleh peminjam.
+                @else
+                    Ajukan peminjaman barang dan pantau statusnya.
+                @endif
+            </div>
         </div>
 
         @can('loan.create')
             <a href="{{ route('loans.create') }}" class="btn btn-primary">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-                Catat Peminjaman
+                Ajukan Peminjaman
             </a>
         @endcan
     </div>
@@ -45,7 +55,8 @@
             <div class="inv-search">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
                 <input type="text" name="search" value="{{ request('search') }}"
-                       class="form-control" placeholder="Cari nama guru / nama atau kode barang">
+                       class="form-control"
+                       placeholder="{{ $isManager ? 'Cari nama peminjam / nama atau kode barang' : 'Cari nama atau kode barang' }}">
             </div>
 
             <div class="inv-filter">
@@ -70,7 +81,7 @@
                         <th>No</th>
                         <th>Tanggal Pinjam</th>
                         <th>Tanggal Kembali</th>
-                        <th>Guru</th>
+                        <th>Peminjam</th>
                         <th>Barang</th>
                         <th>Jumlah</th>
                         <th>Status</th>
@@ -87,12 +98,13 @@
                                     ? \Carbon\Carbon::parse($loan->returned_at)->format('d/m/Y')
                                     : '-' }}
                             </td>
-                            <td class="fw-semibold">{{ $loan->teacher->name }}</td>
+                            {{-- Peminjam = akun yang mengajukan --}}
+                            <td class="fw-semibold">{{ $loan->creator->name ?? '-' }}</td>
                             <td>
-                                <div>{{ $loan->item->name }}</div>
-                                <div class="inv-code">{{ $loan->item->code }}</div>
+                                <div>{{ $loan->item->name ?? '-' }}</div>
+                                <div class="inv-code">{{ $loan->item->code ?? '' }}</div>
                             </td>
-                            <td class="inv-num text-nowrap">{{ $loan->quantity }} {{ $loan->item->unit }}</td>
+                            <td class="inv-num text-nowrap">{{ $loan->quantity }} {{ $loan->item->unit ?? '' }}</td>
                             <td>
                                 @php($pill = $pills[$loan->status] ?? [ucfirst((string) $loan->status), 'muted'])
                                 <span class="inv-pill inv-pill--{{ $pill[1] }}">{{ $pill[0] }}</span>
@@ -104,14 +116,17 @@
                                     </a>
 
                                     @can('item.manage')
-                                        <a href="{{ route('items.labels', ['ids' => [$loan->item->id]]) }}" target="_blank" rel="noopener"
-                                           class="inv-icon-btn" title="Cetak label barang" aria-label="Cetak label {{ $loan->item->name }}">
-                                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6z"/></svg>
-                                        </a>
+                                        @if ($loan->item)
+                                            <a href="{{ route('items.labels', ['ids' => [$loan->item->id]]) }}" target="_blank" rel="noopener"
+                                               class="inv-icon-btn" title="Cetak label barang" aria-label="Cetak label {{ $loan->item->name }}">
+                                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6z"/></svg>
+                                            </a>
+                                        @endif
                                     @endcan
 
+                                    {{-- Hapus: hanya pemilik pengajuan (tendik) dan hanya jika belum diproses --}}
                                     @can('loan.create')
-                                        @if (in_array($loan->status, ['pending', 'rejected', 'cancelled'], true))
+                                        @if ($loan->created_by === auth()->id() && in_array($loan->status, ['pending', 'rejected', 'cancelled'], true))
                                             <form action="{{ route('loans.destroy', $loan) }}" method="POST" class="d-inline"
                                                   onsubmit="return confirm('Hapus data peminjaman ini?')">
                                                 @csrf

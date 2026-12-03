@@ -11,7 +11,7 @@
 
     <div class="mb-4">
         <h1 class="h3 font-display fw-bold mb-1">Tambah user</h1>
-        <p class="inv-page-sub mb-0">Buat akun baru dan tentukan rolenya. Semua kolom wajib diisi.</p>
+        <p class="inv-page-sub mb-0">Buat akun baru dan tentukan jabatan serta rolenya. Semua kolom wajib diisi.</p>
     </div>
 
     @if ($errors->any())
@@ -47,6 +47,22 @@
                     <input type="email" id="email" name="email" value="{{ old('email') }}"
                            class="form-control @error('email') is-invalid @enderror" required>
                     @error('email')
+                        <div class="invalid-feedback">{{ $message }}</div>
+                    @enderror
+                </div>
+
+                <div class="col-md-6">
+                    <label for="jabatan" class="form-label">Jabatan <span class="text-danger">*</span></label>
+                    <select id="jabatan" name="jabatan"
+                            class="form-select @error('jabatan') is-invalid @enderror" required>
+                        <option value="">Pilih jabatan</option>
+                        @foreach (\App\Models\User::JABATAN as $value => $label)
+                            <option value="{{ $value }}" @selected(old('jabatan') === $value)>
+                                {{ $label }}
+                            </option>
+                        @endforeach
+                    </select>
+                    @error('jabatan')
                         <div class="invalid-feedback">{{ $message }}</div>
                     @enderror
                 </div>

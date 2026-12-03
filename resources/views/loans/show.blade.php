@@ -1,6 +1,13 @@
 @extends('layouts.app')
 
 @section('content')
+@php
+    // Peminjam = akun yang mengajukan
+    $borrower = $loan->creator->name ?? '-';
+    $isOwner = $loan->created_by === auth()->id();
+    $isReturnRequested = $loan->status === \App\Models\Loan::STATUS_RETURN_REQUESTED;
+@endphp
+
 <div class="container inv-form-wrap">
 
     {{-- Header halaman --}}
@@ -13,7 +20,7 @@
         <div>
             <h1 class="h3 font-display fw-bold mb-1">Detail peminjaman</h1>
             <p class="inv-page-sub mb-0">
-                {{ $loan->item->name ?? '-' }} &middot; {{ $loan->teacher->name ?? '-' }}
+                {{ $loan->item->name ?? '-' }} &middot; {{ $borrower }}
             </p>
         </div>
     </div>
@@ -54,6 +61,9 @@
                         @case('handed_over')
                             <span class="inv-pill inv-pill--ok">Dipinjam</span>
                             @break
+                        @case('return_requested')
+                            <span class="inv-pill inv-pill--warn">Menunggu pengembalian</span>
+                            @break
                         @case('returned')
                             <span class="inv-pill inv-pill--muted">Dikembalikan</span>
                             @break
@@ -90,14 +100,14 @@
 
     {{-- ===================== AKSI ===================== --}}
 
-    {{-- Keputusan: ACC / tolak / pending (hanya saat status pending) --}}
+    {{-- Sarpras: keputusan peminjaman (hanya saat status pending) --}}
     @can('loan.approve')
         @if ($loan->isPending())
             <div class="card inv-panel mb-3">
                 <section class="inv-form-section">
-                    <h2 class="inv-form-title">Keputusan</h2>
+                    <h2 class="inv-form-title">Keputusan peminjaman</h2>
                     <p class="text-muted small mb-3">
-                        Jika disetujui, barang dicatat langsung diserahkan ke guru, nomor surat dibuat otomatis,
+                        Jika disetujui, barang dicatat langsung diserahkan ke peminjam, nomor surat dibuat otomatis,
                         dan stok dikurangi {{ $loan->quantity }} {{ $loan->item->unit ?? '' }}.
                         @if ($loan->item)
                             Stok saat ini: <strong>{{ $loan->item->stock }} {{ $loan->item->unit }}</strong>.
@@ -147,19 +157,19 @@
         @endif
     @endcan
 
-    {{-- Pengembalian: barang sudah diserahkan (disetujui / dipinjam), belum dikembalikan --}}
+    {{-- Tendik (pemilik): ajukan pengembalian --}}
     @can('loan.return')
-        @if ($loan->isApproved() || $loan->isHandedOver())
+        @if ($isOwner && ($loan->isApproved() || $loan->isHandedOver()))
             <div class="card inv-panel mb-3">
                 <section class="inv-form-section">
-                    <h2 class="inv-form-title">Pengembalian barang</h2>
+                    <h2 class="inv-form-title">Ajukan pengembalian</h2>
                     <p class="text-muted small mb-3">
-                        Stok akan bertambah {{ $loan->quantity }} {{ $loan->item->unit ?? '' }}
-                        setelah pengembalian dicatat.
+                        Pengembalian harus disetujui sarpras terlebih dahulu. Stok baru bertambah
+                        {{ $loan->quantity }} {{ $loan->item->unit ?? '' }} setelah sarpras menyetujui.
                     </p>
 
                     <form method="POST" action="{{ route('loans.return', $loan) }}"
-                          onsubmit="return confirm('Catat pengembalian barang?')">
+                          onsubmit="return confirm('Ajukan pengembalian barang ini?')">
                         @csrf
                         @method('PATCH')
 
@@ -171,7 +181,70 @@
                                       class="form-control">{{ old('return_note') }}</textarea>
                         </div>
 
-                        <button type="submit" class="btn btn-primary">Catat pengembalian</button>
+                        <button type="submit" class="btn btn-primary">Ajukan pengembalian</button>
+                    </form>
+                </section>
+            </div>
+        @endif
+
+        @if ($isOwner && $isReturnRequested)
+            <div class="alert inv-alert" role="status">
+                Pengajuan pengembalian sudah terkirim dan menunggu persetujuan sarpras.
+            </div>
+        @endif
+    @endcan
+
+    {{-- Sarpras: keputusan pengembalian --}}
+    @can('return.approve')
+        @if ($isReturnRequested)
+            <div class="card inv-panel mb-3">
+                <section class="inv-form-section">
+                    <h2 class="inv-form-title">Keputusan pengembalian</h2>
+                    <p class="text-muted small mb-3">
+                        {{ $borrower }} mengajukan pengembalian
+                        {{ $loan->quantity }} {{ $loan->item->unit ?? '' }} {{ $loan->item->name ?? '' }}.
+                        Jika disetujui, stok bertambah dan status menjadi dikembalikan.
+                        Jika ditolak, status kembali menjadi dipinjam.
+                    </p>
+
+                    @if (filled($loan->return_note))
+                        <p class="small mb-3">
+                            <span class="text-muted">Catatan kondisi dari peminjam:</span><br>
+                            {!! nl2br(e($loan->return_note)) !!}
+                        </p>
+                    @endif
+
+                    <form method="POST" action="{{ route('loans.return.decide', $loan) }}">
+                        @csrf
+                        @method('PATCH')
+
+                        <div class="mb-3">
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="decision"
+                                       id="return-approved" value="approved"
+                                       @checked(old('decision') === 'approved') required>
+                                <label class="form-check-label" for="return-approved">Setujui pengembalian</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="decision"
+                                       id="return-rejected" value="rejected"
+                                       @checked(old('decision') === 'rejected')>
+                                <label class="form-check-label" for="return-rejected">Tolak pengembalian</label>
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="return_decision_note" class="form-label">
+                                Catatan <span class="text-muted">(wajib jika ditolak)</span>
+                            </label>
+                            <textarea id="return_decision_note" name="return_decision_note" rows="3" maxlength="500"
+                                      class="form-control @error('return_decision_note') is-invalid @enderror">{{ old('return_decision_note') }}</textarea>
+                            @error('return_decision_note')
+                                <div class="invalid-feedback">{{ $message }}</div>
+                            @enderror
+                        </div>
+
+                        <button type="submit" class="btn btn-primary">Simpan keputusan</button>
                     </form>
                 </section>
             </div>
@@ -184,13 +257,9 @@
             <h2 class="inv-form-title">Informasi peminjaman</h2>
 
             <dl class="row mb-0 gy-3">
-                <dt class="col-sm-4 fw-normal text-muted">Peminjam (guru)</dt>
+                <dt class="col-sm-4 fw-normal text-muted">Peminjam</dt>
                 <dd class="col-sm-8 mb-0">
-                    @if ($loan->teacher)
-                        <a href="{{ route('teachers.show', $loan->teacher) }}">{{ $loan->teacher->name }}</a>
-                    @else
-                        -
-                    @endif
+                    {{ $loan->creator->name ?? '-' }}
                 </dd>
 
                 <dt class="col-sm-4 fw-normal text-muted">Barang</dt>
@@ -202,10 +271,15 @@
                     @endif
                 </dd>
 
+                <dt class="col-sm-4 fw-normal text-muted">Tanggal pengajuan</dt>
+                <dd class="col-sm-8 mb-0 inv-num">
+                    {{ $loan->loan_date ? \Carbon\Carbon::parse($loan->loan_date)->format('d/m/Y') : '-' }}
+                </dd>
+
                 <dt class="col-sm-4 fw-normal text-muted">No. surat serah terima</dt>
                 <dd class="col-sm-8 mb-0 inv-num">{{ $loan->handover_letter_number ?? '-' }}</dd>
 
-                <dt class="col-sm-4 fw-normal text-muted">Catatan status</dt>
+                <dt class="col-sm-4 fw-normal text-muted">Catatan keputusan peminjaman</dt>
                 <dd class="col-sm-8 mb-0">
                     @if (filled($loan->status_note))
                         {!! nl2br(e($loan->status_note)) !!}
@@ -218,6 +292,15 @@
                 <dd class="col-sm-8 mb-0">
                     @if (filled($loan->return_note))
                         {!! nl2br(e($loan->return_note)) !!}
+                    @else
+                        <span class="text-muted">-</span>
+                    @endif
+                </dd>
+
+                <dt class="col-sm-4 fw-normal text-muted">Catatan keputusan pengembalian</dt>
+                <dd class="col-sm-8 mb-0">
+                    @if (filled($loan->return_decision_note))
+                        {!! nl2br(e($loan->return_decision_note)) !!}
                     @else
                         <span class="text-muted">-</span>
                     @endif
@@ -244,7 +327,10 @@
                 <dt class="col-sm-4 fw-normal text-muted">Waktu diserahkan</dt>
                 <dd class="col-sm-8 mb-0 inv-num">{{ $loan->handed_over_at?->format('d/m/Y H:i') ?? '-' }}</dd>
 
-                <dt class="col-sm-4 fw-normal text-muted">Pengembalian diterima oleh</dt>
+                <dt class="col-sm-4 fw-normal text-muted">Pengembalian diajukan</dt>
+                <dd class="col-sm-8 mb-0 inv-num">{{ $loan->return_requested_at?->format('d/m/Y H:i') ?? '-' }}</dd>
+
+                <dt class="col-sm-4 fw-normal text-muted">Pengembalian disetujui oleh</dt>
                 <dd class="col-sm-8 mb-0">{{ $loan->returner->name ?? '-' }}</dd>
 
                 <dt class="col-sm-4 fw-normal text-muted">Waktu dikembalikan</dt>
@@ -253,9 +339,9 @@
         </section>
     </div>
 
-    {{-- Hapus: hanya untuk yang belum diproses / ditolak / dibatalkan --}}
+    {{-- Hapus: hanya pemilik, dan hanya yang belum diproses / ditolak / dibatalkan --}}
     @can('loan.create')
-        @if (in_array($loan->status, ['pending', 'rejected', 'cancelled'], true))
+        @if ($isOwner && in_array($loan->status, ['pending', 'rejected', 'cancelled'], true))
             <form method="POST" action="{{ route('loans.destroy', $loan) }}"
                   onsubmit="return confirm('Hapus data peminjaman ini?')" class="mb-4">
                 @csrf

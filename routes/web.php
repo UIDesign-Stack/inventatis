@@ -6,7 +6,6 @@ use App\Http\Controllers\ItemController;
 use App\Http\Controllers\ItemLabelController;
 use App\Http\Controllers\LoanController;
 use App\Http\Controllers\SupplierController;
-use App\Http\Controllers\TeacherController;
 use App\Http\Controllers\UserController;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
@@ -27,13 +26,8 @@ Route::middleware('auth')->group(function () {
 
     Route::resource('categories', CategoryController::class)
         ->middleware('permission:category.manage');
-
     Route::resource('suppliers', SupplierController::class)
         ->middleware('permission:supplier.manage');
-
-    Route::resource('teachers', TeacherController::class)
-        ->middleware('permission:teacher.manage');
-
     // Laporan barang masuk dan cetak label: harus sebelum resource items
     Route::get('items/report', [ItemController::class, 'report'])
         ->middleware('permission:stock-in.report')
@@ -51,8 +45,12 @@ Route::middleware('auth')->group(function () {
 
     // Pengembalian (harus sebelum resource)
     Route::get('loans/returns', [LoanController::class, 'returns'])->name('loans.returns');
+    // Tendik mengajukan pengembalian
     Route::patch('loans/{loan}/return', [LoanController::class, 'returnLoan'])->name('loans.return');
+    // Sarpras memutuskan pengembalian (setujui / tolak)
+    Route::patch('loans/{loan}/return/decide', [LoanController::class, 'decideReturn'])->name('loans.return.decide');
 
+    // Sarpras memutuskan peminjaman
     Route::patch('loans/{loan}/decide', [LoanController::class, 'decide'])->name('loans.decide');
     Route::resource('loans', LoanController::class)->only(['index', 'create', 'store', 'show', 'destroy']);
 });

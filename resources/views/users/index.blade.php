@@ -63,6 +63,7 @@
                     <tr>
                         <th class="ps-4">No</th>
                         <th>User</th>
+                        <th>Jabatan</th>
                         <th>Role</th>
                         <th>Terdaftar</th>
                         <th class="text-end pe-4">Aksi</th>
@@ -83,6 +84,13 @@
                                             @endif
                                         </div>
                                         <div class="inv-code">{{ $user->email }}</div>
+                                    </div>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="d-flex align-items-center gap-3">
+                                    <div class="fw-semibold">
+                                        {{ $user->jabatan }}
                                     </div>
                                 </div>
                             </td>

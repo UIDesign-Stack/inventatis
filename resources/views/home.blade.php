@@ -10,11 +10,10 @@
     $salam = $hour < 11 ? 'Selamat pagi' : ($hour < 15 ? 'Selamat siang' : ($hour < 18 ? 'Selamat sore' : 'Selamat malam'));
     $tanggal = Carbon::now()->locale('id')->translatedFormat('l, j F Y');
 
-    // Akses cepat: hanya tampil jika route ada dan user punya permission-nya
+    // Akses cepat: hanya tampil jika route ada dan user punya salah satu permission-nya
     $shortcuts = [
-        ['Barang',         'items.index',      'item.manage',     'Kelola data dan kondisi barang sekolah.',  'M21 8 12 3 3 8v8l9 5 9-5V8ZM3 8l9 5 9-5M12 13v8'],
+        ['Barang',         'items.index',      'item.manage', 'Kelola data dan kondisi barang sekolah.',  'M21 8 12 3 3 8v8l9 5 9-5V8ZM3 8l9 5 9-5M12 13v8'],
         ['Kategori',       'categories.index', 'category.manage', 'Atur pengelompokan barang.',               'M4 6h16M4 12h16M4 18h10'],
-        ['Guru',           'teachers.index',   'teacher.manage',  'Data guru peminjam dan penanggung jawab.', 'M9 11a3.2 3.2 0 1 0 0-6.4A3.2 3.2 0 0 0 9 11ZM3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M17 11a3 3 0 1 0 0-6M21 20c0-2.6-1.6-4.8-4-5.6'],
         ['Supplier',       'suppliers.index',  'supplier.manage', 'Daftar penyedia barang.',                  'M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM17 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z'],
         ['Peminjaman',     'loans.index',      'loan.view',       'Catat dan putuskan pengajuan peminjaman.', 'M8 7h12M8 12h12M8 17h12M3 7l1 1 2-2M3 12l1 1 2-2M3 17l1 1 2-2'],
         ['Pengembalian',   'loans.returns',    'loan.view',       'Catat barang yang dikembalikan guru.',     'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3'],
@@ -23,7 +22,16 @@
         ['Barang Keluar',  'loans.report',     'stock-out.report', 'Laporan barang yang keluar.',             'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5ZM14 3v5h5M9 13h6M9 17h6'],
     ];
 
-    $visibleShortcuts = collect($shortcuts)->filter(fn ($s) => Route::has($s[1]) && $user->can($s[2]));
+    $visibleShortcuts = collect($shortcuts)->filter(
+        fn ($s) => Route::has($s[1]) && $user->canAny((array) $s[2])
+    );
+
+    // Operator (item.manage) melihat ringkasan stok lengkap.
+    // Sarpras hanya melihat daftar barang masuk terbaru.
+    $canManageItems = $user->can('item.manage');
+
+    // Sarpras (pemutus) melihat semua peminjaman; tendik hanya miliknya
+    $isManager = $user->canAny(['loan.approve', 'return.approve']);
 @endphp
 
 <div class="container">
@@ -46,7 +54,7 @@
 
     {{-- ===================== SARPRAS: PEMINJAMAN ===================== --}}
     @if ($loans)
-        <h2 class="fs-5 mt-4 mb-3">Peminjaman</h2>
+        <h2 class="fs-5 mt-4 mb-3">{{ $isManager ? 'Peminjaman' : 'Peminjaman saya' }}</h2>
 
         <section class="row g-3" aria-label="Ringkasan peminjaman">
             @foreach ($loans['stats'] as $stat)
@@ -75,7 +83,7 @@
                         <table class="table table-hover align-middle mb-0 inv-table">
                             <thead>
                                 <tr>
-                                    <th>Guru</th>
+                                    <th>Peminjam</th>
                                     <th>Barang</th>
                                     <th>Tanggal</th>
                                     <th></th>
@@ -84,14 +92,14 @@
                             <tbody>
                                 @forelse ($loans['pending'] as $loan)
                                     <tr>
-                                        <td>{{ $loan->teacher->name ?? '-' }}</td>
+                                        <td>{{ $loan->creator->name ?? '-' }}</td>
                                         <td>
                                             <div class="fw-semibold">{{ $loan->item->name ?? '-' }}</div>
                                             <div class="small text-muted">{{ $loan->quantity }} {{ $loan->item->unit ?? '' }}</div>
                                         </td>
                                         <td class="inv-num text-nowrap">{{ $loan->loan_date?->format('d/m/Y') ?? '-' }}</td>
                                         <td class="text-end">
-                                            <a href="{{ route('loans.show', $loan) }}" class="btn btn-sm btn-outline-primary">Tinjau</a>
+                                            <a href="{{ route('loans.show', $loan) }}" class="btn btn-sm btn-outline-primary">{{ $isManager ? 'Tinjau' : 'Detail' }}</a>
                                         </td>
                                     </tr>
                                 @empty
@@ -113,7 +121,7 @@
                     <div class="card-header d-flex align-items-center justify-content-between">
                         <span>Sedang dipinjam</span>
                         @if (Route::has('loans.returns'))
-                            <a href="{{ route('loans.returns') }}" class="small">Catat pengembalian</a>
+                            <a href="{{ route('loans.returns') }}" class="small">{{ $isManager ? 'Proses pengembalian' : 'Ajukan pengembalian' }}</a>
                         @endif
                     </div>
 
@@ -121,7 +129,7 @@
                         <table class="table table-hover align-middle mb-0 inv-table">
                             <thead>
                                 <tr>
-                                    <th>Guru</th>
+                                    <th>Peminjam</th>
                                     <th>Barang</th>
                                     <th>Lama pinjam</th>
                                     <th></th>
@@ -136,7 +144,7 @@
                                             : null;
                                     @endphp
                                     <tr>
-                                        <td>{{ $loan->teacher->name ?? '-' }}</td>
+                                        <td>{{ $loan->creator->name ?? '-' }}</td>
                                         <td>
                                             <div class="fw-semibold">{{ $loan->item->name ?? '-' }}</div>
                                             <div class="small text-muted">{{ $loan->quantity }} {{ $loan->item->unit ?? '' }}</div>
@@ -169,29 +177,34 @@
         </div>
     @endif
 
-    {{-- ===================== OPERATOR: STOK BARANG ===================== --}}
+    {{-- ===================== BARANG: OPERATOR (lengkap) & SARPRAS (barang masuk saja) ===================== --}}
     @if ($inventory)
-        <h2 class="fs-5 mt-5 mb-3">Stok barang</h2>
+        <h2 class="fs-5 mt-5 mb-3">{{ $canManageItems ? 'Stok barang' : 'Barang masuk' }}</h2>
 
-        <section class="row g-3" aria-label="Ringkasan stok">
-            @foreach ($inventory['stats'] as $stat)
-                <div class="col-6 col-lg">
-                    <div class="inv-stat">
-                        <div class="inv-stat-label">{{ $stat['label'] }}</div>
-                        <div class="inv-stat-value font-display">{{ number_format($stat['value'], 0, ',', '.') }}</div>
-                        <div class="inv-stat-note">{{ $stat['note'] }}</div>
+        {{-- Statistik stok: khusus yang mengelola barang --}}
+        @if ($canManageItems)
+            <section class="row g-3" aria-label="Ringkasan stok">
+                @foreach ($inventory['stats'] as $stat)
+                    <div class="col-6 col-lg">
+                        <div class="inv-stat">
+                            <div class="inv-stat-label">{{ $stat['label'] }}</div>
+                            <div class="inv-stat-value font-display">{{ number_format($stat['value'], 0, ',', '.') }}</div>
+                            <div class="inv-stat-note">{{ $stat['note'] }}</div>
+                        </div>
                     </div>
-                </div>
-            @endforeach
-        </section>
+                @endforeach
+            </section>
+        @endif
 
-        <div class="row g-3 mt-1">
-            {{-- Barang masuk terbaru --}}
-            <div class="col-lg-6">
+        <div class="row g-3 {{ $canManageItems ? 'mt-1' : '' }}">
+            {{-- Barang masuk terbaru (operator & sarpras) --}}
+            <div class="{{ $canManageItems ? 'col-lg-6' : 'col-12' }}">
                 <div class="card inv-panel h-100">
                     <div class="card-header d-flex align-items-center justify-content-between">
                         <span>Barang masuk terbaru</span>
-                        <a href="{{ route('items.index') }}" class="small">Lihat semua</a>
+                        @can('item.manage')
+                            <a href="{{ route('items.index') }}" class="small">Lihat semua</a>
+                        @endcan
                     </div>
 
                     <div class="table-responsive">
@@ -208,7 +221,11 @@
                                 @forelse ($inventory['latest'] as $item)
                                     <tr>
                                         <td>
-                                            <a href="{{ route('items.show', $item) }}" class="fw-semibold text-decoration-none">{{ $item->name }}</a>
+                                            @can('item.manage')
+                                                <a href="{{ route('items.show', $item) }}" class="fw-semibold text-decoration-none">{{ $item->name }}</a>
+                                            @else
+                                                <span class="fw-semibold">{{ $item->name }}</span>
+                                            @endcan
                                             <div class="inv-code">{{ $item->code }}</div>
                                         </td>
                                         <td>{{ $item->category->name ?? '-' }}</td>
@@ -228,49 +245,51 @@
                 </div>
             </div>
 
-            {{-- Stok menipis --}}
-            <div class="col-lg-6">
-                <div class="card inv-panel h-100">
-                    <div class="card-header">
-                        Stok menipis
-                        <span class="text-muted small">(stok {{ $inventory['threshold'] }} atau kurang)</span>
-                    </div>
+            {{-- Stok menipis: khusus yang mengelola barang --}}
+            @if ($canManageItems)
+                <div class="col-lg-6">
+                    <div class="card inv-panel h-100">
+                        <div class="card-header">
+                            Stok menipis
+                            <span class="text-muted small">(stok {{ $inventory['threshold'] }} atau kurang)</span>
+                        </div>
 
-                    <div class="table-responsive">
-                        <table class="table table-hover align-middle mb-0 inv-table">
-                            <thead>
-                                <tr>
-                                    <th>Barang</th>
-                                    <th>Kategori</th>
-                                    <th>Sisa stok</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @forelse ($inventory['low'] as $item)
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle mb-0 inv-table">
+                                <thead>
                                     <tr>
-                                        <td>
-                                            <a href="{{ route('items.show', $item) }}" class="fw-semibold text-decoration-none">{{ $item->name }}</a>
-                                            <div class="inv-code">{{ $item->code }}</div>
-                                        </td>
-                                        <td>{{ $item->category->name ?? '-' }}</td>
-                                        <td class="inv-num text-nowrap">
-                                            <span class="inv-pill {{ $item->stock === 0 ? 'inv-pill--bad' : 'inv-pill--warn' }}">
-                                                {{ $item->stock }} {{ $item->unit }}
-                                            </span>
-                                        </td>
+                                        <th>Barang</th>
+                                        <th>Kategori</th>
+                                        <th>Sisa stok</th>
                                     </tr>
-                                @empty
-                                    <tr>
-                                        <td colspan="3" class="text-center text-muted py-4">
-                                            Semua stok masih aman.
-                                        </td>
-                                    </tr>
-                                @endforelse
-                            </tbody>
-                        </table>
+                                </thead>
+                                <tbody>
+                                    @forelse ($inventory['low'] as $item)
+                                        <tr>
+                                            <td>
+                                                <a href="{{ route('items.show', $item) }}" class="fw-semibold text-decoration-none">{{ $item->name }}</a>
+                                                <div class="inv-code">{{ $item->code }}</div>
+                                            </td>
+                                            <td>{{ $item->category->name ?? '-' }}</td>
+                                            <td class="inv-num text-nowrap">
+                                                <span class="inv-pill {{ $item->stock === 0 ? 'inv-pill--bad' : 'inv-pill--warn' }}">
+                                                    {{ $item->stock }} {{ $item->unit }}
+                                                </span>
+                                            </td>
+                                        </tr>
+                                    @empty
+                                        <tr>
+                                            <td colspan="3" class="text-center text-muted py-4">
+                                                Semua stok masih aman.
+                                            </td>
+                                        </tr>
+                                    @endforelse
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
                 </div>
-            </div>
+            @endif
         </div>
     @endif
 
