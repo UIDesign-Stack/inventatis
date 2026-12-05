@@ -10,8 +10,6 @@ return new class extends Migration
     {
         Schema::create('loans', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('item_id')->constrained()->restrictOnDelete();
-            $table->unsignedInteger('quantity');
             $table->date('loan_date');
             $table->foreignId('operator_id')->constrained('users')->restrictOnDelete();
             $table->enum('status', ['pending', 'approved', 'rejected', 'handed_over'])->default('pending');

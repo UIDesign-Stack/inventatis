@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Item;
 use App\Models\Loan;
+use App\Models\LoanItem;
 use App\Models\User;
 use App\Services\HandoverLetterNumber;
 use Illuminate\Http\RedirectResponse;
@@ -56,7 +57,6 @@ class LoanController extends Controller
         );
     }
 
-    /** Pencarian nama peminjam dan nama/kode barang di dalam pengajuan */
     private function applySearch($query, ?string $search)
     {
         return $query->when($search, function ($q, $search) {
@@ -96,7 +96,6 @@ class LoanController extends Controller
         ]);
     }
 
-    /** Tendik mengajukan peminjaman banyak barang sekaligus; status awal pending */
     public function store(Request $request): RedirectResponse
     {
         $validated = $request->validate([
@@ -160,10 +159,6 @@ class LoanController extends Controller
         return view('loans.show', compact('loan', 'statuses'));
     }
 
-    /**
-     * Sarpras memutuskan: approved / rejected / pending.
-     * Disetujui: stok SEMUA barang dikurangi (atau tidak sama sekali), nomor surat dibuat.
-     */
     public function decide(Request $request, Loan $loan, HandoverLetterNumber $numbers): RedirectResponse
     {
         $validated = $request->validate([
@@ -195,7 +190,6 @@ class LoanController extends Controller
                 if ($validated['decision'] === Loan::STATUS_APPROVED) {
                     $loanItems = $loan->items()->get();
 
-                    // kunci semua barang, urut id agar tidak saling kunci (deadlock)
                     $stocks = Item::whereIn('id', $loanItems->pluck('item_id'))
                         ->orderBy('id')
                         ->lockForUpdate()
@@ -245,8 +239,8 @@ class LoanController extends Controller
     }
 
     /**
-     * Tendik: pengajuan miliknya yang bisa dikembalikan.
-     * Sarpras: pengajuan pengembalian yang menunggu keputusan.
+     * Tendik: pengajuan miliknya yang masih punya barang belum dikembalikan.
+     * Sarpras: pengajuan yang menunggu keputusan pengembalian.
      */
     public function returns(Request $request): View
     {
@@ -268,28 +262,28 @@ class LoanController extends Controller
             ->paginate(10)
             ->withQueryString();
 
-        $returnable = $this->scopeVisible(
-            Loan::query()
-                ->with(['creator', 'items.item.category'])
-                ->whereIn('status', $statuses),
-            $request
-        )
-            ->orderBy('loan_date')
-            ->orderBy('id')
-            ->get();
-
-        return view('loans.returns', compact('loans', 'returnable'));
+        return view('loans.returns', compact('loans'));
     }
 
-    /** Tendik mengajukan pengembalian seluruh isi pengajuan. Stok belum bertambah. */
+    /**
+     * Tendik mengajukan pengembalian untuk barang yang dipilih saja.
+     * Stok belum bertambah sampai sarpras menyetujui.
+     */
     public function returnLoan(Request $request, Loan $loan): RedirectResponse
     {
         $validated = $request->validate([
+            'item_ids'    => ['required', 'array', 'min:1'],
+            'item_ids.*'  => ['integer'],
             'return_note' => ['nullable', 'string', 'max:500'],
+        ], [
+            'item_ids.required' => 'Pilih minimal satu barang yang dikembalikan.',
+            'item_ids.min'      => 'Pilih minimal satu barang yang dikembalikan.',
         ]);
 
+        $ids = array_values(array_unique($validated['item_ids']));
+
         try {
-            DB::transaction(function () use ($loan, $validated, $request) {
+            DB::transaction(function () use ($loan, $validated, $ids, $request) {
                 $loan = Loan::lockForUpdate()->findOrFail($loan->id);
 
                 if ($loan->created_by !== $request->user()->id) {
@@ -298,6 +292,24 @@ class LoanController extends Controller
 
                 if (! in_array($loan->status, [Loan::STATUS_APPROVED, Loan::STATUS_HANDED_OVER], true)) {
                     throw new RuntimeException('Hanya peminjaman yang disetujui atau sedang dipinjam yang bisa dikembalikan.');
+                }
+
+                // hanya barang milik pengajuan ini yang belum pernah diajukan kembali
+                $items = $loan->items()
+                    ->whereIn('id', $ids)
+                    ->whereNull('return_status')
+                    ->lockForUpdate()
+                    ->get();
+
+                if ($items->count() !== count($ids)) {
+                    throw new RuntimeException('Ada barang yang tidak valid atau sudah diajukan/dikembalikan.');
+                }
+
+                foreach ($items as $li) {
+                    $li->update([
+                        'return_status' => LoanItem::RETURN_REQUESTED,
+                        'return_requested_at' => now(),
+                    ]);
                 }
 
                 $loan->update([
@@ -314,13 +326,13 @@ class LoanController extends Controller
 
         return redirect()
             ->route('loans.show', $loan)
-            ->with('success', 'Pengajuan pengembalian terkirim. Menunggu persetujuan sarpras.');
+            ->with('success', 'Pengajuan pengembalian '.count($ids).' barang terkirim. Menunggu persetujuan sarpras.');
     }
 
     /**
-     * Sarpras memutuskan pengembalian.
-     * Disetujui: stok semua barang bertambah, status returned.
-     * Ditolak: kembali ke status dipinjam.
+     * Sarpras memutuskan pengembalian untuk barang yang berstatus "requested".
+     * Disetujui: stok barang itu bertambah. Ditolak: barang kembali berstatus dipinjam.
+     * Jika semua barang sudah kembali, status pengajuan menjadi returned; jika belum, handed_over.
      */
     public function decideReturn(Request $request, Loan $loan): RedirectResponse
     {
@@ -331,34 +343,66 @@ class LoanController extends Controller
             'return_decision_note.required_if' => 'Alasan wajib diisi jika pengembalian ditolak.',
         ]);
 
+        $allReturned = false;
+
         try {
-            DB::transaction(function () use ($loan, $validated, $request) {
+            DB::transaction(function () use ($loan, $validated, $request, &$allReturned) {
                 $loan = Loan::lockForUpdate()->findOrFail($loan->id);
 
                 if ($loan->status !== Loan::STATUS_RETURN_REQUESTED) {
                     throw new RuntimeException('Keputusan hanya bisa diberikan pada pengajuan pengembalian yang menunggu.');
                 }
 
-                if ($validated['decision'] === 'approved') {
-                    $loanItems = $loan->items()->get();
+                $requested = $loan->items()
+                    ->where('return_status', LoanItem::RETURN_REQUESTED)
+                    ->get();
 
-                    $stocks = Item::whereIn('id', $loanItems->pluck('item_id'))
+                if ($requested->isEmpty()) {
+                    throw new RuntimeException('Tidak ada barang yang menunggu keputusan pengembalian.');
+                }
+
+                if ($validated['decision'] === 'approved') {
+                    $stocks = Item::whereIn('id', $requested->pluck('item_id'))
                         ->orderBy('id')
                         ->lockForUpdate()
                         ->get()
                         ->keyBy('id');
 
-                    foreach ($loanItems as $li) {
+                    foreach ($requested as $li) {
                         $stocks[$li->item_id]->increment('stock', $li->quantity);
+
+                        $li->update([
+                            'return_status' => LoanItem::RETURN_RETURNED,
+                            'returned_at' => now(),
+                        ]);
                     }
 
-                    $loan->update([
-                        'status' => Loan::STATUS_RETURNED,
-                        'returned_at' => now(),
-                        'returned_by' => $request->user()->id,
-                        'return_decision_note' => $validated['return_decision_note'] ?? null,
-                    ]);
+                    $allReturned = $loan->items()->count() === $loan->items()
+                        ->where('return_status', LoanItem::RETURN_RETURNED)
+                        ->count();
+
+                    if ($allReturned) {
+                        $loan->update([
+                            'status' => Loan::STATUS_RETURNED,
+                            'returned_at' => now(),
+                            'returned_by' => $request->user()->id,
+                            'return_decision_note' => $validated['return_decision_note'] ?? null,
+                        ]);
+                    } else {
+                        $loan->update([
+                            'status' => Loan::STATUS_HANDED_OVER,
+                            'return_requested_at' => null,
+                            'return_decision_note' => $validated['return_decision_note'] ?? null,
+                        ]);
+                    }
                 } else {
+                    foreach ($requested as $li) {
+                        $li->update([
+                            'return_status' => null,
+                            'return_requested_at' => null,
+                        ]);
+                    }
+
                     $loan->update([
                         'status' => Loan::STATUS_HANDED_OVER,
                         'return_requested_at' => null,
@@ -372,14 +416,15 @@ class LoanController extends Controller
                 ->with('error', $e->getMessage());
         }
 
-        return redirect()
-            ->route('loans.returns')
-            ->with('success', $validated['decision'] === 'approved'
-                ? 'Pengembalian disetujui dan stok semua barang telah ditambahkan kembali.'
-                : 'Pengembalian ditolak. Peminjaman kembali berstatus dipinjam.');
+        $message = $validated['decision'] === 'approved'
+            ? ($allReturned
+                ? 'Pengembalian disetujui. Semua barang sudah kembali dan stok telah ditambahkan.'
+                : 'Pengembalian disetujui dan stok barang tersebut telah ditambahkan. Sebagian barang masih dipinjam.')
+            : 'Pengembalian ditolak. Barang tersebut kembali berstatus dipinjam.';
+
+        return redirect()->route('loans.returns')->with('success', $message);
     }
 
-    /** Tendik hanya boleh menghapus pengajuan miliknya yang belum diproses / ditolak / dibatalkan */
     public function destroy(Request $request, Loan $loan): RedirectResponse
     {
         abort_unless($loan->created_by === $request->user()->id, 403, 'Anda hanya bisa menghapus pengajuan milik sendiri.');
@@ -392,7 +437,7 @@ class LoanController extends Controller
                 ->with('error', 'Peminjaman yang sudah disetujui, dipinjam, atau dikembalikan tidak bisa dihapus.');
         }
 
-        $loan->delete(); // loan_items ikut terhapus (cascadeOnDelete)
+        $loan->delete();
 
         return redirect()
             ->route('loans.index')

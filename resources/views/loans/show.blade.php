@@ -2,21 +2,29 @@
 
 @section('content')
 @php
-    // Peminjam = akun yang mengajukan
     $borrower = $loan->creator->name ?? '-';
     $isOwner = $loan->created_by === auth()->id();
     $isReturnRequested = $loan->status === \App\Models\Loan::STATUS_RETURN_REQUESTED;
 
-    // Ringkasan isi pengajuan
     $itemCount = $loan->items->count();
     $totalQty = $loan->items->sum('quantity');
     $firstName = $loan->items->first()?->item?->name ?? '-';
     $itemsLabel = $itemCount > 1 ? $firstName.' + '.($itemCount - 1).' barang lain' : $firstName;
+
+    // Tendik (pemilik) bisa memilih barang yang dikembalikan jika masih ada yang belum diajukan
+    $canRequestReturn = $isOwner
+        && auth()->user()->can('loan.return')
+        && ($loan->isApproved() || $loan->isHandedOver())
+        && $loan->items->contains(fn ($li) => $li->isReturnable());
+
+    // Tampilkan kolom status pengembalian setelah barang diserahkan
+    $showReturnCol = in_array($loan->status, ['approved', 'handed_over', 'return_requested', 'returned'], true);
+
+    $requestedItems = $loan->items->filter(fn ($li) => $li->isReturnRequested());
 @endphp
 
 <div class="container inv-form-wrap">
 
-    {{-- Header halaman --}}
     <a href="{{ route('loans.index') }}" class="inv-back">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
         Data peminjaman
@@ -25,13 +33,10 @@
     <div class="inv-page-head">
         <div>
             <h1 class="h3 font-display fw-bold mb-1">Detail peminjaman</h1>
-            <p class="inv-page-sub mb-0">
-                {{ $itemsLabel }} &middot; {{ $borrower }}
-            </p>
+            <p class="inv-page-sub mb-0">{{ $itemsLabel }} &middot; {{ $borrower }}</p>
         </div>
     </div>
 
-    {{-- Pesan sukses / error --}}
     @if (session('success'))
         <div class="alert inv-alert inv-alert--success" role="status">{{ session('success') }}</div>
     @endif
@@ -111,17 +116,36 @@
             <table class="table align-middle mb-0 inv-table">
                 <thead>
                     <tr>
+                        @if ($canRequestReturn)
+                            <th style="width: 40px;">
+                                <input type="checkbox" class="form-check-input" id="check-all" aria-label="Pilih semua">
+                            </th>
+                        @endif
                         <th>Barang</th>
                         <th>Kategori</th>
                         <th>Jumlah</th>
                         @if ($loan->isPending())
                             <th>Stok saat ini</th>
                         @endif
+                        @if ($showReturnCol)
+                            <th>Pengembalian</th>
+                        @endif
                     </tr>
                 </thead>
                 <tbody>
                     @forelse ($loan->items as $li)
                         <tr>
+                            @if ($canRequestReturn)
+                                <td>
+                                    @if ($li->isReturnable())
+                                        <input type="checkbox" class="form-check-input item-check"
+                                               name="item_ids[]" value="{{ $li->id }}"
+                                               form="return-form"
+                                               @checked(in_array($li->id, (array) old('item_ids', [])))
+                                               aria-label="Kembalikan {{ $li->item->name ?? '' }}">
+                                    @endif
+                                </td>
+                            @endif
                             <td>
                                 <div class="fw-semibold">{{ $li->item->name ?? '-' }}</div>
                                 <div class="inv-code">{{ $li->item->code ?? '' }}</div>
@@ -139,10 +163,22 @@
                                     @endif
                                 </td>
                             @endif
+                            @if ($showReturnCol)
+                                <td class="text-nowrap">
+                                    @if ($li->isReturned())
+                                        <span class="inv-pill inv-pill--muted">Sudah kembali</span>
+                                        <div class="small text-muted">{{ $li->returned_at?->format('d/m/Y H:i') }}</div>
+                                    @elseif ($li->isReturnRequested())
+                                        <span class="inv-pill inv-pill--warn">Menunggu persetujuan</span>
+                                    @else
+                                        <span class="inv-pill inv-pill--ok">Dipinjam</span>
+                                    @endif
+                                </td>
+                            @endif
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="4" class="text-center text-muted py-4">Tidak ada barang.</td>
+                            <td colspan="6" class="text-center text-muted py-4">Tidak ada barang.</td>
                         </tr>
                     @endforelse
                 </tbody>
@@ -152,7 +188,7 @@
 
     {{-- ===================== AKSI ===================== --}}
 
-    {{-- Sarpras: keputusan peminjaman (hanya saat status pending) --}}
+    {{-- Sarpras: keputusan peminjaman --}}
     @can('loan.approve')
         @if ($loan->isPending())
             <div class="card inv-panel mb-3">
@@ -207,42 +243,40 @@
         @endif
     @endcan
 
-    {{-- Tendik (pemilik): ajukan pengembalian --}}
-    @can('loan.return')
-        @if ($isOwner && ($loan->isApproved() || $loan->isHandedOver()))
-            <div class="card inv-panel mb-3">
-                <section class="inv-form-section">
-                    <h2 class="inv-form-title">Ajukan pengembalian</h2>
-                    <p class="text-muted small mb-3">
-                        Pengembalian berlaku untuk seluruh barang di atas ({{ $itemCount }} jenis, {{ $totalQty }} unit).
-                        Pengembalian harus disetujui sarpras terlebih dahulu. Stok baru bertambah setelah sarpras menyetujui.
-                    </p>
+    {{-- Tendik (pemilik): ajukan pengembalian barang terpilih --}}
+    @if ($canRequestReturn)
+        <div class="card inv-panel mb-3">
+            <section class="inv-form-section">
+                <h2 class="inv-form-title">Ajukan pengembalian</h2>
+                <p class="text-muted small mb-3">
+                    Centang barang yang ingin dikembalikan pada tabel di atas. Barang yang tidak dicentang
+                    tetap berstatus dipinjam dan bisa diajukan nanti. Stok baru bertambah setelah sarpras menyetujui.
+                </p>
 
-                    <form method="POST" action="{{ route('loans.return', $loan) }}"
-                          onsubmit="return confirm('Ajukan pengembalian seluruh barang ini?')">
-                        @csrf
-                        @method('PATCH')
+                <form id="return-form" method="POST" action="{{ route('loans.return', $loan) }}"
+                      onsubmit="return confirm('Ajukan pengembalian barang yang dicentang?')">
+                    @csrf
+                    @method('PATCH')
 
-                        <div class="mb-3">
-                            <label for="return_note" class="form-label">
-                                Catatan kondisi barang <span class="text-muted">(opsional)</span>
-                            </label>
-                            <textarea id="return_note" name="return_note" rows="2" maxlength="500"
-                                      class="form-control">{{ old('return_note') }}</textarea>
-                        </div>
+                    <div class="mb-3">
+                        <label for="return_note" class="form-label">
+                            Catatan kondisi barang <span class="text-muted">(opsional)</span>
+                        </label>
+                        <textarea id="return_note" name="return_note" rows="2" maxlength="500"
+                                  class="form-control">{{ old('return_note') }}</textarea>
+                    </div>
 
-                        <button type="submit" class="btn btn-primary">Ajukan pengembalian</button>
-                    </form>
-                </section>
-            </div>
-        @endif
+                    <button type="submit" class="btn btn-primary">Ajukan pengembalian</button>
+                </form>
+            </section>
+        </div>
+    @endif
 
-        @if ($isOwner && $isReturnRequested)
-            <div class="alert inv-alert" role="status">
-                Pengajuan pengembalian sudah terkirim dan menunggu persetujuan sarpras.
-            </div>
-        @endif
-    @endcan
+    @if ($isOwner && $isReturnRequested)
+        <div class="alert inv-alert" role="status">
+            Pengajuan pengembalian sudah terkirim dan menunggu persetujuan sarpras.
+        </div>
+    @endif
 
     {{-- Sarpras: keputusan pengembalian --}}
     @can('return.approve')
@@ -250,11 +284,17 @@
             <div class="card inv-panel mb-3">
                 <section class="inv-form-section">
                     <h2 class="inv-form-title">Keputusan pengembalian</h2>
+                    <p class="text-muted small mb-2">
+                        {{ $borrower }} mengajukan pengembalian barang berikut:
+                    </p>
+                    <ul class="small mb-3">
+                        @foreach ($requestedItems as $li)
+                            <li>{{ $li->item->name ?? '-' }} ({{ $li->quantity }} {{ $li->item->unit ?? '' }})</li>
+                        @endforeach
+                    </ul>
                     <p class="text-muted small mb-3">
-                        {{ $borrower }} mengajukan pengembalian seluruh barang di atas
-                        ({{ $itemCount }} jenis, {{ $totalQty }} unit).
-                        Jika disetujui, stok semua barang bertambah dan status menjadi dikembalikan.
-                        Jika ditolak, status kembali menjadi dipinjam.
+                        Jika disetujui, stok barang tersebut bertambah. Barang lain yang belum diajukan tetap dipinjam.
+                        Jika ditolak, barang tersebut kembali berstatus dipinjam.
                     </p>
 
                     @if (filled($loan->return_note))
@@ -308,9 +348,7 @@
 
             <dl class="row mb-0 gy-3">
                 <dt class="col-sm-4 fw-normal text-muted">Peminjam</dt>
-                <dd class="col-sm-8 mb-0">
-                    {{ $loan->creator->name ?? '-' }}
-                </dd>
+                <dd class="col-sm-8 mb-0">{{ $loan->creator->name ?? '-' }}</dd>
 
                 <dt class="col-sm-4 fw-normal text-muted">Tanggal pengajuan</dt>
                 <dd class="col-sm-8 mb-0 inv-num">
@@ -371,16 +409,15 @@
                 <dt class="col-sm-4 fw-normal text-muted">Pengembalian diajukan</dt>
                 <dd class="col-sm-8 mb-0 inv-num">{{ $loan->return_requested_at?->format('d/m/Y H:i') ?? '-' }}</dd>
 
-                <dt class="col-sm-4 fw-normal text-muted">Pengembalian disetujui oleh</dt>
+                <dt class="col-sm-4 fw-normal text-muted">Semua barang kembali (disetujui oleh)</dt>
                 <dd class="col-sm-8 mb-0">{{ $loan->returner->name ?? '-' }}</dd>
 
-                <dt class="col-sm-4 fw-normal text-muted">Waktu dikembalikan</dt>
+                <dt class="col-sm-4 fw-normal text-muted">Waktu semua barang kembali</dt>
                 <dd class="col-sm-8 mb-0 inv-num">{{ $loan->returned_at?->format('d/m/Y H:i') ?? '-' }}</dd>
             </dl>
         </section>
     </div>
 
-    {{-- Hapus: hanya pemilik, dan hanya yang belum diproses / ditolak / dibatalkan --}}
     @can('loan.create')
         @if ($isOwner && in_array($loan->status, ['pending', 'rejected', 'cancelled'], true))
             <form method="POST" action="{{ route('loans.destroy', $loan) }}"
@@ -392,4 +429,12 @@
         @endif
     @endcan
 </div>
+
+@if ($canRequestReturn)
+    <script>
+        document.getElementById('check-all')?.addEventListener('change', function () {
+            document.querySelectorAll('.item-check').forEach(c => c.checked = this.checked);
+        });
+    </script>
+@endif
 @endsection
