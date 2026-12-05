@@ -16,7 +16,7 @@
         ['Kategori',       'categories.index', 'category.manage', 'Atur pengelompokan barang.',               'M4 6h16M4 12h16M4 18h10'],
         ['Supplier',       'suppliers.index',  'supplier.manage', 'Daftar penyedia barang.',                  'M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM17 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z'],
         ['Peminjaman',     'loans.index',      'loan.view',       'Catat dan putuskan pengajuan peminjaman.', 'M8 7h12M8 12h12M8 17h12M3 7l1 1 2-2M3 12l1 1 2-2M3 17l1 1 2-2'],
-        ['Pengembalian',   'loans.returns',    'loan.view',       'Catat barang yang dikembalikan guru.',     'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3'],
+        ['Pengembalian',   'loans.returns',    'loan.view',       'Ajukan dan putuskan pengembalian barang.', 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3'],
         ['User',           'users.index',      'user.view',       'Kelola akun dan hak akses.',               'M12 3 3 7v5c0 5 3.8 8.4 9 9 5.2-.6 9-4 9-9V7l-9-4ZM9 12l2 2 4-4'],
         ['Barang Masuk',   'items.report',     'stock-in.report',  'Laporan barang yang masuk.',              'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5ZM14 3v5h5M9 13h6M9 17h6'],
         ['Barang Keluar',  'loans.report',     'stock-out.report', 'Laporan barang yang keluar.',             'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5ZM14 3v5h5M9 13h6M9 17h6'],
@@ -52,7 +52,7 @@
         <div class="inv-barcode d-none d-md-block" aria-hidden="true"></div>
     </section>
 
-    {{-- ===================== SARPRAS: PEMINJAMAN ===================== --}}
+    {{-- ===================== PEMINJAMAN ===================== --}}
     @if ($loans)
         <h2 class="fs-5 mt-4 mb-3">{{ $isManager ? 'Peminjaman' : 'Peminjaman saya' }}</h2>
 
@@ -94,8 +94,12 @@
                                     <tr>
                                         <td>{{ $loan->creator->name ?? '-' }}</td>
                                         <td>
-                                            <div class="fw-semibold">{{ $loan->item->name ?? '-' }}</div>
-                                            <div class="small text-muted">{{ $loan->quantity }} {{ $loan->item->unit ?? '' }}</div>
+                                            @foreach ($loan->items as $li)
+                                                <div class="{{ ! $loop->last ? 'mb-1' : '' }}">
+                                                    <span class="fw-semibold">{{ $li->item->name ?? '-' }}</span>
+                                                    <span class="small text-muted">{{ $li->quantity }} {{ $li->item->unit ?? '' }}</span>
+                                                </div>
+                                            @endforeach
                                         </td>
                                         <td class="inv-num text-nowrap">{{ $loan->loan_date?->format('d/m/Y') ?? '-' }}</td>
                                         <td class="text-end">
@@ -146,8 +150,12 @@
                                     <tr>
                                         <td>{{ $loan->creator->name ?? '-' }}</td>
                                         <td>
-                                            <div class="fw-semibold">{{ $loan->item->name ?? '-' }}</div>
-                                            <div class="small text-muted">{{ $loan->quantity }} {{ $loan->item->unit ?? '' }}</div>
+                                            @foreach ($loan->items as $li)
+                                                <div class="{{ ! $loop->last ? 'mb-1' : '' }}">
+                                                    <span class="fw-semibold">{{ $li->item->name ?? '-' }}</span>
+                                                    <span class="small text-muted">{{ $li->quantity }} {{ $li->item->unit ?? '' }}</span>
+                                                </div>
+                                            @endforeach
                                         </td>
                                         <td class="inv-num text-nowrap">
                                             @if ($days === null)

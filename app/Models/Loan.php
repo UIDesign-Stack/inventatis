@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -110,5 +111,15 @@ class Loan extends Model
     public function isReturned(): bool
     {
         return $this->status === self::STATUS_RETURNED;
+    }
+
+    public function items(): HasMany
+    {
+        return $this->hasMany(LoanItem::class);
+    }
+
+    public function getTotalQuantityAttribute(): int
+    {
+        return (int) $this->items->sum('quantity');
     }
 }

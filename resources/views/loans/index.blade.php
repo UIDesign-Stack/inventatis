@@ -100,11 +100,36 @@
                             </td>
                             {{-- Peminjam = akun yang mengajukan --}}
                             <td class="fw-semibold">{{ $loan->creator->name ?? '-' }}</td>
+
+                            {{-- Barang: satu baris per barang dalam pengajuan --}}
                             <td>
-                                <div>{{ $loan->item->name ?? '-' }}</div>
-                                <div class="inv-code">{{ $loan->item->code ?? '' }}</div>
+                                @forelse ($loan->items as $li)
+                                    <div class="{{ ! $loop->last ? 'mb-2' : '' }}">
+                                        <div>{{ $li->item->name ?? '-' }}</div>
+                                        <div class="inv-code">
+                                            {{ $li->item->code ?? '' }}
+                                            @if ($li->item?->category)
+                                                &middot; {{ $li->item->category->name }}
+                                            @endif
+                                        </div>
+                                    </div>
+                                @empty
+                                    -
+                                @endforelse
                             </td>
-                            <td class="inv-num text-nowrap">{{ $loan->quantity }} {{ $loan->item->unit ?? '' }}</td>
+
+                            {{-- Jumlah: sejajar dengan baris barang di kolom sebelumnya --}}
+                            <td class="inv-num text-nowrap">
+                                @forelse ($loan->items as $li)
+                                    <div class="{{ ! $loop->last ? 'mb-2' : '' }}">
+                                        {{ $li->quantity }} {{ $li->item->unit ?? '' }}
+                                        <div class="inv-code">&nbsp;</div>
+                                    </div>
+                                @empty
+                                    -
+                                @endforelse
+                            </td>
+
                             <td>
                                 @php($pill = $pills[$loan->status] ?? [ucfirst((string) $loan->status), 'muted'])
                                 <span class="inv-pill inv-pill--{{ $pill[1] }}">{{ $pill[0] }}</span>
@@ -115,10 +140,11 @@
                                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
                                     </a>
 
+                                    {{-- Cetak label: semua barang dalam pengajuan sekaligus --}}
                                     @can('item.manage')
-                                        @if ($loan->item)
-                                            <a href="{{ route('items.labels', ['ids' => [$loan->item->id]]) }}" target="_blank" rel="noopener"
-                                               class="inv-icon-btn" title="Cetak label barang" aria-label="Cetak label {{ $loan->item->name }}">
+                                        @if ($loan->items->isNotEmpty())
+                                            <a href="{{ route('items.labels', ['ids' => $loan->items->pluck('item_id')->all()]) }}" target="_blank" rel="noopener"
+                                               class="inv-icon-btn" title="Cetak label barang" aria-label="Cetak label barang pada peminjaman ini">
                                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6z"/></svg>
                                             </a>
                                         @endif

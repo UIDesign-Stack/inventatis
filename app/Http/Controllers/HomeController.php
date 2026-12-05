@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Item;
 use App\Models\Loan;
+use App\Models\LoanItem;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
@@ -24,19 +25,16 @@ class HomeController extends Controller
         $monthStart = now()->startOfMonth();
         $monthEnd = now()->endOfMonth();
 
+        // Sarpras (pemutus) melihat semua peminjaman; tendik hanya miliknya
+        $isManager = $user->canAny(['loan.approve', 'return.approve']);
+
         $inventory = null;
         $loans = null;
 
-        $canManageItems = $user->can('item.manage');
-
-        // Sarpras (loan.approve) hanya boleh melihat daftar barang di dashboard,
-        // tanpa akses ke halaman kelola barang.
-        $canSeeItems = $canManageItems || $user->can('loan.approve');
-
-        // Operator: ringkasan stok lengkap. Sarpras: hanya daftar barang masuk terbaru.
-        if ($canSeeItems) {
+        // Ringkasan stok: operator (item.manage) dan sarpras. Tendik tidak.
+        if ($user->can('item.manage') || $isManager) {
             $inventory = [
-                'stats' => $canManageItems ? [
+                'stats' => [
                     [
                         'label' => 'Jenis barang',
                         'value' => Item::count(),
@@ -62,74 +60,69 @@ class HomeController extends Controller
                         'value' => Item::whereIn('condition', ['rusak', 'perbaikan'])->count(),
                         'note' => 'Barang perlu perhatian',
                     ],
-                ] : [],
+                ],
                 'latest' => Item::with('category')
                     ->orderByDesc('received_date')
                     ->orderByDesc('id')
                     ->limit(5)
                     ->get(),
-                'low' => $canManageItems
-                    ? Item::where('stock', '<=', self::LOW_STOCK)
-                        ->orderBy('stock')
-                        ->orderBy('name')
-                        ->limit(5)
-                        ->get()
-                    : collect(),
+                'low' => Item::with('category')
+                    ->where('stock', '<=', self::LOW_STOCK)
+                    ->orderBy('stock')
+                    ->orderBy('name')
+                    ->limit(5)
+                    ->get(),
                 'threshold' => self::LOW_STOCK,
             ];
         }
 
-        // Ringkasan peminjaman.
-        // Sarpras (pemutus) melihat semua data; tendik hanya peminjamannya sendiri.
+        // Ringkasan peminjaman: sarpras (semua data) dan tendik (miliknya saja)
         if ($user->can('loan.view')) {
-            $isManager = $user->canAny(['loan.approve', 'return.approve']);
-
-            // Peminjaman yang barangnya masih ada di tangan peminjam (termasuk yang sedang diajukan kembali)
             $borrowedStatuses = [
                 Loan::STATUS_APPROVED,
                 Loan::STATUS_HANDED_OVER,
                 Loan::STATUS_RETURN_REQUESTED,
             ];
 
-            $scope = fn () => Loan::query()
+            // semua query peminjaman dibatasi lewat sini
+            $base = fn () => Loan::query()
                 ->when(! $isManager, fn ($q) => $q->where('created_by', $user->id));
 
             $loans = [
                 'stats' => [
                     [
                         'label' => 'Menunggu keputusan',
-                        'value' => $scope()->where('status', Loan::STATUS_PENDING)->count(),
+                        'value' => $base()->where('status', Loan::STATUS_PENDING)->count(),
                         'note' => 'Pengajuan berstatus pending',
                     ],
                     [
                         'label' => 'Sedang dipinjam',
-                        'value' => $scope()->whereIn('status', $borrowedStatuses)->count(),
+                        'value' => $base()->whereIn('status', $borrowedStatuses)->count(),
                         'note' => 'Belum dikembalikan',
                     ],
                     [
-                        'label' => 'Menunggu pengembalian',
-                        'value' => $scope()->where('status', Loan::STATUS_RETURN_REQUESTED)->count(),
-                        'note' => $isManager ? 'Pengajuan pengembalian perlu diputuskan' : 'Menunggu persetujuan sarpras',
+                        'label' => 'Dikembalikan bulan ini',
+                        'value' => $base()->whereBetween('returned_at', [$monthStart, $monthEnd])->count(),
+                        'note' => 'Pengembalian disetujui',
                     ],
-                    $isManager
-                        ? [
-                            'label' => 'Barang keluar bulan ini',
-                            'value' => (int) $scope()->whereBetween('handed_over_at', [$monthStart, $monthEnd])->sum('quantity'),
-                            'note' => 'Jumlah unit diserahkan',
-                        ]
-                        : [
-                            'label' => 'Dikembalikan bulan ini',
-                            'value' => $scope()->whereBetween('returned_at', [$monthStart, $monthEnd])->count(),
-                            'note' => 'Transaksi pengembalian',
-                        ],
+                    [
+                        'label' => 'Barang keluar bulan ini',
+                        'value' => (int) LoanItem::whereHas('loan', function ($q) use ($isManager, $user, $monthStart, $monthEnd) {
+                            $q->whereBetween('handed_over_at', [$monthStart, $monthEnd])
+                                ->when(! $isManager, fn ($q) => $q->where('created_by', $user->id));
+                        })->sum('quantity'),
+                        'note' => 'Jumlah unit diserahkan',
+                    ],
                 ],
-                'pending' => $scope()->with(['creator', 'item'])
+                'pending' => $base()
+                    ->with(['creator', 'items.item'])
                     ->where('status', Loan::STATUS_PENDING)
                     ->orderBy('loan_date')
                     ->orderBy('id')
                     ->limit(5)
                     ->get(),
-                'borrowed' => $scope()->with(['creator', 'item'])
+                'borrowed' => $base()
+                    ->with(['creator', 'items.item'])
                     ->whereIn('status', $borrowedStatuses)
                     ->orderBy('handed_over_at')
                     ->orderBy('id')

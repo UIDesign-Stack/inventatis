@@ -6,6 +6,12 @@
     $borrower = $loan->creator->name ?? '-';
     $isOwner = $loan->created_by === auth()->id();
     $isReturnRequested = $loan->status === \App\Models\Loan::STATUS_RETURN_REQUESTED;
+
+    // Ringkasan isi pengajuan
+    $itemCount = $loan->items->count();
+    $totalQty = $loan->items->sum('quantity');
+    $firstName = $loan->items->first()?->item?->name ?? '-';
+    $itemsLabel = $itemCount > 1 ? $firstName.' + '.($itemCount - 1).' barang lain' : $firstName;
 @endphp
 
 <div class="container inv-form-wrap">
@@ -20,7 +26,7 @@
         <div>
             <h1 class="h3 font-display fw-bold mb-1">Detail peminjaman</h1>
             <p class="inv-page-sub mb-0">
-                {{ $loan->item->name ?? '-' }} &middot; {{ $borrower }}
+                {{ $itemsLabel }} &middot; {{ $borrower }}
             </p>
         </div>
     </div>
@@ -79,10 +85,10 @@
 
         <div class="col-sm-4">
             <div class="inv-stat">
-                <div class="inv-stat-label">Jumlah</div>
+                <div class="inv-stat-label">Jumlah barang</div>
                 <div class="inv-stat-value font-display fw-bold">
-                    {{ $loan->quantity }}
-                    <span class="fs-6 fw-medium text-muted">{{ $loan->item->unit ?? '' }}</span>
+                    {{ $itemCount }}
+                    <span class="fs-6 fw-medium text-muted">jenis &middot; {{ $totalQty }} unit</span>
                 </div>
             </div>
         </div>
@@ -98,6 +104,52 @@
         </div>
     </div>
 
+    {{-- ===================== DAFTAR BARANG ===================== --}}
+    <div class="card inv-panel mb-3">
+        <div class="card-header">Barang yang dipinjam</div>
+        <div class="table-responsive">
+            <table class="table align-middle mb-0 inv-table">
+                <thead>
+                    <tr>
+                        <th>Barang</th>
+                        <th>Kategori</th>
+                        <th>Jumlah</th>
+                        @if ($loan->isPending())
+                            <th>Stok saat ini</th>
+                        @endif
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse ($loan->items as $li)
+                        <tr>
+                            <td>
+                                <div class="fw-semibold">{{ $li->item->name ?? '-' }}</div>
+                                <div class="inv-code">{{ $li->item->code ?? '' }}</div>
+                            </td>
+                            <td>{{ $li->item->category->name ?? '-' }}</td>
+                            <td class="inv-num text-nowrap">{{ $li->quantity }} {{ $li->item->unit ?? '' }}</td>
+                            @if ($loan->isPending())
+                                <td class="inv-num text-nowrap">
+                                    @if ($li->item)
+                                        <span class="inv-pill {{ $li->item->stock < $li->quantity ? 'inv-pill--bad' : 'inv-pill--ok' }}">
+                                            {{ $li->item->stock }} {{ $li->item->unit }}
+                                        </span>
+                                    @else
+                                        -
+                                    @endif
+                                </td>
+                            @endif
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="4" class="text-center text-muted py-4">Tidak ada barang.</td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+    </div>
+
     {{-- ===================== AKSI ===================== --}}
 
     {{-- Sarpras: keputusan peminjaman (hanya saat status pending) --}}
@@ -107,11 +159,9 @@
                 <section class="inv-form-section">
                     <h2 class="inv-form-title">Keputusan peminjaman</h2>
                     <p class="text-muted small mb-3">
-                        Jika disetujui, barang dicatat langsung diserahkan ke peminjam, nomor surat dibuat otomatis,
-                        dan stok dikurangi {{ $loan->quantity }} {{ $loan->item->unit ?? '' }}.
-                        @if ($loan->item)
-                            Stok saat ini: <strong>{{ $loan->item->stock }} {{ $loan->item->unit }}</strong>.
-                        @endif
+                        Jika disetujui, semua barang di atas dicatat langsung diserahkan ke peminjam,
+                        nomor surat dibuat otomatis, dan stok masing-masing barang dikurangi sesuai jumlahnya.
+                        Jika stok salah satu barang tidak cukup, persetujuan dibatalkan seluruhnya.
                     </p>
 
                     <form method="POST" action="{{ route('loans.decide', $loan) }}">
@@ -164,12 +214,12 @@
                 <section class="inv-form-section">
                     <h2 class="inv-form-title">Ajukan pengembalian</h2>
                     <p class="text-muted small mb-3">
-                        Pengembalian harus disetujui sarpras terlebih dahulu. Stok baru bertambah
-                        {{ $loan->quantity }} {{ $loan->item->unit ?? '' }} setelah sarpras menyetujui.
+                        Pengembalian berlaku untuk seluruh barang di atas ({{ $itemCount }} jenis, {{ $totalQty }} unit).
+                        Pengembalian harus disetujui sarpras terlebih dahulu. Stok baru bertambah setelah sarpras menyetujui.
                     </p>
 
                     <form method="POST" action="{{ route('loans.return', $loan) }}"
-                          onsubmit="return confirm('Ajukan pengembalian barang ini?')">
+                          onsubmit="return confirm('Ajukan pengembalian seluruh barang ini?')">
                         @csrf
                         @method('PATCH')
 
@@ -201,9 +251,9 @@
                 <section class="inv-form-section">
                     <h2 class="inv-form-title">Keputusan pengembalian</h2>
                     <p class="text-muted small mb-3">
-                        {{ $borrower }} mengajukan pengembalian
-                        {{ $loan->quantity }} {{ $loan->item->unit ?? '' }} {{ $loan->item->name ?? '' }}.
-                        Jika disetujui, stok bertambah dan status menjadi dikembalikan.
+                        {{ $borrower }} mengajukan pengembalian seluruh barang di atas
+                        ({{ $itemCount }} jenis, {{ $totalQty }} unit).
+                        Jika disetujui, stok semua barang bertambah dan status menjadi dikembalikan.
                         Jika ditolak, status kembali menjadi dipinjam.
                     </p>
 
@@ -260,15 +310,6 @@
                 <dt class="col-sm-4 fw-normal text-muted">Peminjam</dt>
                 <dd class="col-sm-8 mb-0">
                     {{ $loan->creator->name ?? '-' }}
-                </dd>
-
-                <dt class="col-sm-4 fw-normal text-muted">Barang</dt>
-                <dd class="col-sm-8 mb-0">
-                    @if ($loan->item)
-                        {{ $loan->item->name }} <span class="inv-code">({{ $loan->item->code }})</span>
-                    @else
-                        -
-                    @endif
                 </dd>
 
                 <dt class="col-sm-4 fw-normal text-muted">Tanggal pengajuan</dt>

@@ -5,10 +5,15 @@
     $statusLabels = \App\Http\Controllers\LoanController::STATUSES;
 
     // Sama dengan LoanController: sarpras (pemutus) melihat pengajuan pengembalian,
-    // tendik melihat barang miliknya yang bisa dikembalikan.
+    // tendik melihat pengajuan miliknya yang bisa dikembalikan.
     $isManager = auth()->user()->canAny(['loan.approve', 'return.approve']);
 
     $borrowerName = fn ($loan) => $loan->creator->name ?? '-';
+
+    // Ringkasan isi pengajuan, misalnya: "Pulpen (5 pcs), Proyektor (1 unit)"
+    $itemsSummary = fn ($loan) => $loan->items
+        ->map(fn ($li) => ($li->item->name ?? '-').' ('.$li->quantity.' '.($li->item->unit ?? '').')')
+        ->implode(', ');
 @endphp
 
 <div class="container">
@@ -18,10 +23,10 @@
             <div class="inv-page-sub">
                 @if ($isManager)
                     Daftar pengajuan pengembalian dari peminjam yang menunggu keputusan Anda.
-                    Stok bertambah kembali otomatis saat pengembalian disetujui.
+                    Stok semua barang bertambah kembali otomatis saat pengembalian disetujui.
                 @else
-                    Ajukan pengembalian untuk barang yang Anda pinjam. Stok baru bertambah
-                    setelah pengembalian disetujui sarpras.
+                    Ajukan pengembalian untuk barang yang Anda pinjam. Pengembalian berlaku untuk seluruh
+                    barang dalam satu pengajuan, dan stok baru bertambah setelah disetujui sarpras.
                 @endif
             </div>
         </div>
@@ -66,18 +71,19 @@
 
                             <div class="row g-3">
                                 <div class="col-md-7">
-                                    <label for="return-loan" class="form-label">Barang yang dikembalikan <span class="text-danger">*</span></label>
+                                    <label for="return-loan" class="form-label">Peminjaman yang dikembalikan <span class="text-danger">*</span></label>
                                     <select id="return-loan" class="form-select" required>
                                         <option value="">-- Pilih peminjaman --</option>
                                         @foreach ($returnable as $row)
                                             <option value="{{ $row->id }}">
-                                                {{ $row->item->name ?? '-' }}
-                                                ({{ $row->quantity }} {{ $row->item->unit ?? '' }}),
-                                                {{ $statusLabels[$row->status] ?? $row->status }},
+                                                #{{ $row->id }} &middot;
                                                 pinjam {{ \Carbon\Carbon::parse($row->decided_at ?? $row->loan_date)->format('d/m/Y') }}
+                                                &middot; {{ $itemsSummary($row) }}
+                                                &middot; {{ $statusLabels[$row->status] ?? $row->status }}
                                             </option>
                                         @endforeach
                                     </select>
+                                    <div class="form-text">Seluruh barang dalam peminjaman yang dipilih akan dikembalikan sekaligus.</div>
                                 </div>
 
                                 <div class="col-md-5">
@@ -134,16 +140,41 @@
                             // lama dihitung dari tanggal keluar; jika belum diserahkan, dari tanggal pinjam
                             $startAt = \Carbon\Carbon::parse($loan->handed_over_at ?? $loan->decided_at ?? $loan->loan_date);
                             $days = (int) $startAt->copy()->startOfDay()->diffInDays(now()->startOfDay());
-                            $itemName = $loan->item->name ?? '-';
+                            $itemCount = $loan->items->count();
                         @endphp
                         <tr>
                             <td class="inv-num text-muted">{{ $loans->firstItem() + $loop->index }}</td>
                             <td class="fw-semibold">{{ $borrowerName($loan) }}</td>
+
+                            {{-- Barang: satu baris per barang --}}
                             <td>
-                                <div>{{ $itemName }}</div>
-                                <div class="inv-code">{{ $loan->item->code ?? '' }}</div>
+                                @forelse ($loan->items as $li)
+                                    <div class="{{ ! $loop->last ? 'mb-2' : '' }}">
+                                        <div>{{ $li->item->name ?? '-' }}</div>
+                                        <div class="inv-code">
+                                            {{ $li->item->code ?? '' }}
+                                            @if ($li->item?->category)
+                                                &middot; {{ $li->item->category->name }}
+                                            @endif
+                                        </div>
+                                    </div>
+                                @empty
+                                    -
+                                @endforelse
                             </td>
-                            <td class="inv-num text-nowrap">{{ $loan->quantity }} {{ $loan->item->unit ?? '' }}</td>
+
+                            {{-- Jumlah: sejajar dengan baris barang --}}
+                            <td class="inv-num text-nowrap">
+                                @forelse ($loan->items as $li)
+                                    <div class="{{ ! $loop->last ? 'mb-2' : '' }}">
+                                        {{ $li->quantity }} {{ $li->item->unit ?? '' }}
+                                        <div class="inv-code">&nbsp;</div>
+                                    </div>
+                                @empty
+                                    -
+                                @endforelse
+                            </td>
+
                             <td class="inv-num text-nowrap">{{ \Carbon\Carbon::parse($loan->decided_at ?? $loan->loan_date)->format('d/m/Y') }}</td>
                             <td class="inv-num text-nowrap">
                                 @if ($isManager)
@@ -171,7 +202,7 @@
                                         @can('return.approve')
                                             @if ($loan->status === 'return_requested')
                                                 <form action="{{ route('loans.return.decide', $loan) }}" method="POST" class="d-inline"
-                                                      onsubmit="return confirm('Setujui pengembalian {{ e($itemName) }} dari {{ e($borrowerName($loan)) }}? Stok akan bertambah.')">
+                                                      onsubmit="return confirm('Setujui pengembalian {{ $itemCount }} barang dari {{ e($borrowerName($loan)) }}? Stok semua barang akan bertambah.')">
                                                     @csrf
                                                     @method('PATCH')
                                                     <input type="hidden" name="decision" value="approved">
@@ -180,11 +211,11 @@
                                             @endif
                                         @endcan
                                     @else
-                                        {{-- Tendik: ajukan pengembalian barang miliknya --}}
+                                        {{-- Tendik: ajukan pengembalian peminjaman miliknya --}}
                                         @can('loan.return')
                                             @if (in_array($loan->status, ['approved', 'handed_over'], true))
                                                 <form action="{{ route('loans.return', $loan) }}" method="POST" class="d-inline"
-                                                      onsubmit="return confirm('Ajukan pengembalian {{ e($itemName) }}?')">
+                                                      onsubmit="return confirm('Ajukan pengembalian {{ $itemCount }} barang dalam peminjaman ini?')">
                                                     @csrf
                                                     @method('PATCH')
                                                     <button type="submit" class="btn btn-sm btn-primary">Ajukan</button>
@@ -236,7 +267,7 @@
                 return;
             }
 
-            if (! confirm('Ajukan pengembalian untuk peminjaman yang dipilih?')) {
+            if (! confirm('Ajukan pengembalian seluruh barang pada peminjaman yang dipilih?')) {
                 e.preventDefault();
                 return;
             }

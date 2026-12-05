@@ -11,8 +11,10 @@
         ? 'Disetujui & Ditolak'
         : ($statusLabels[$statusFilter] ?? 'Semua Status');
 
-    // Total barang hanya dari peminjaman yang disetujui (bukan pending / ditolak / dibatalkan)
-    $approvedQty = $loans->whereIn('status', ['approved', 'handed_over', 'return_requested', 'returned'])->sum('quantity');
+    // Total unit hanya dari peminjaman yang disetujui (bukan pending / ditolak / dibatalkan)
+    $approvedQty = $loans
+        ->whereIn('status', ['approved', 'handed_over', 'return_requested', 'returned'])
+        ->sum(fn ($loan) => $loan->items->sum('quantity'));
 
     // Jumlah transaksi per status
     $statusCounts = $loans->countBy('status');
@@ -151,7 +153,7 @@
                                     {{ $loans->count() }}
                                 </div>
                                 <div class="inv-stat-note">
-                                    Jumlah transaksi sesuai filter
+                                    Jumlah pengajuan sesuai filter
                                 </div>
                             </div>
 
@@ -173,7 +175,7 @@
                                     {{ number_format($approvedQty, 0, ',', '.') }}
                                 </div>
                                 <div class="inv-stat-note">
-                                    Akumulasi barang berstatus disetujui, dipinjam, menunggu pengembalian, dan dikembalikan
+                                    Akumulasi unit barang berstatus disetujui, dipinjam, menunggu pengembalian, dan dikembalikan
                                 </div>
                             </div>
 
@@ -265,7 +267,7 @@
                         </p>
                     </div>
 
-                    {{-- TABEL PEMINJAMAN --}}
+                    {{-- TABEL PEMINJAMAN: satu baris per barang, kolom pengajuan digabung (rowspan) --}}
                     <div class="table-responsive report-table-wrap">
                         <table class="report-table">
 
@@ -287,60 +289,66 @@
 
                             <tbody>
                                 @forelse ($loans as $loan)
-                                    <tr>
-                                        <td class="text-center">
-                                            {{ $loop->iteration }}
-                                        </td>
+                                    @php
+                                        // pengajuan tanpa barang tetap ditampilkan satu baris
+                                        $lines = $loan->items->isNotEmpty() ? $loan->items : collect([null]);
+                                        $span = $lines->count();
+                                    @endphp
 
-                                        <td>
-                                            {{ $loan->item?->code ?? '-' }}
-                                        </td>
-
-                                        <td>
-                                            {{ $loan->item?->name ?? '-' }}
-                                        </td>
-
-                                        <td>
-                                            {{ $loan->item?->category?->name ?? '-' }}
-                                        </td>
-
-                                        <td>
-                                            {{ $loan->creator?->name ?? '-' }}
-                                        </td>
-
-                                        <td class="text-center">
-                                            {{ number_format($loan->quantity, 0, ',', '.') }}
-                                        </td>
-
-                                        <td class="text-center">
-                                            {{ \Carbon\Carbon::parse($loan->decided_at ?? $loan->loan_date)->format('d/m/Y') }}
-                                        </td>
-
-                                        <td class="text-center">
-                                            {{ $loan->returned_at
-                                                ? \Carbon\Carbon::parse($loan->returned_at)->format('d/m/Y')
-                                                : '-' }}
-                                        </td>
-
-                                        <td>
-                                            {{ $statusLabels[$loan->status] ?? $loan->status }}
-
-                                            @if($loan->handed_over_at && $loan->status !== 'returned')
-                                                <br>
-                                                <small>
-                                                    Keluar: {{ \Carbon\Carbon::parse($loan->handed_over_at)->format('d/m/Y') }}
-                                                </small>
+                                    @foreach ($lines as $li)
+                                        <tr>
+                                            @if ($loop->first)
+                                                <td class="text-center" rowspan="{{ $span }}" style="vertical-align: top;">
+                                                    {{ $loop->parent->iteration }}
+                                                </td>
                                             @endif
-                                        </td>
 
-                                        <td>
-                                            {{ $loan->sarpras?->name ?? $loan->decider?->name ?? '-' }}
-                                        </td>
+                                            <td>{{ $li?->item?->code ?? '-' }}</td>
+                                            <td>{{ $li?->item?->name ?? '-' }}</td>
+                                            <td>{{ $li?->item?->category?->name ?? '-' }}</td>
 
-                                        <td>
-                                            {{ $loan->status_note ?? $loan->return_note ?? '-' }}
-                                        </td>
-                                    </tr>
+                                            @if ($loop->first)
+                                                <td rowspan="{{ $span }}" style="vertical-align: top;">
+                                                    {{ $loan->creator?->name ?? '-' }}
+                                                </td>
+                                            @endif
+
+                                            <td class="text-center">
+                                                {{ $li ? number_format($li->quantity, 0, ',', '.') : '-' }}
+                                            </td>
+
+                                            @if ($loop->first)
+                                                <td class="text-center" rowspan="{{ $span }}" style="vertical-align: top;">
+                                                    {{ \Carbon\Carbon::parse($loan->decided_at ?? $loan->loan_date)->format('d/m/Y') }}
+                                                </td>
+
+                                                <td class="text-center" rowspan="{{ $span }}" style="vertical-align: top;">
+                                                    {{ $loan->returned_at
+                                                        ? \Carbon\Carbon::parse($loan->returned_at)->format('d/m/Y')
+                                                        : '-' }}
+                                                </td>
+
+                                                <td rowspan="{{ $span }}" style="vertical-align: top;">
+                                                    {{ $statusLabels[$loan->status] ?? $loan->status }}
+
+                                                    @if($loan->handed_over_at && $loan->status !== 'returned')
+                                                        <br>
+                                                        <small>
+                                                            Keluar: {{ \Carbon\Carbon::parse($loan->handed_over_at)->format('d/m/Y') }}
+                                                        </small>
+                                                    @endif
+                                                </td>
+
+                                                <td rowspan="{{ $span }}" style="vertical-align: top;">
+                                                    {{ $loan->sarpras?->name ?? $loan->decider?->name ?? '-' }}
+                                                </td>
+
+                                                <td rowspan="{{ $span }}" style="vertical-align: top;">
+                                                    {{ $loan->status_note ?? $loan->return_note ?? '-' }}
+                                                </td>
+                                            @endif
+                                        </tr>
+                                    @endforeach
 
                                 @empty
                                     <tr>

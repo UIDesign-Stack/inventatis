@@ -27,21 +27,14 @@ class LoanController extends Controller
 
     public function __construct()
     {
-        // Tendik & sarpras: melihat (tendik hanya miliknya, lihat scopeVisible)
         $this->middleware('permission:loan.view')->only(['index', 'show', 'returns']);
-
-        // Tendik: mengajukan peminjaman, menghapus pengajuan miliknya, mengajukan pengembalian
         $this->middleware('permission:loan.create')->only(['create', 'store', 'destroy']);
         $this->middleware('permission:loan.return')->only(['returnLoan']);
-
-        // Sarpras: memutuskan peminjaman dan pengembalian
         $this->middleware('permission:loan.approve')->only(['decide']);
         $this->middleware('permission:return.approve')->only(['decideReturn']);
-
         $this->middleware('permission:stock-out.report')->only(['report']);
     }
 
-    /** Sarpras (pemutus) melihat semua data; tendik hanya miliknya sendiri */
     private function isManager(Request $request): bool
     {
         return $request->user()->canAny(['loan.approve', 'return.approve']);
@@ -63,13 +56,13 @@ class LoanController extends Controller
         );
     }
 
-    /** Pencarian nama peminjam (akun) dan barang */
+    /** Pencarian nama peminjam dan nama/kode barang di dalam pengajuan */
     private function applySearch($query, ?string $search)
     {
         return $query->when($search, function ($q, $search) {
             $q->where(function ($q) use ($search) {
                 $q->whereHas('creator', fn ($c) => $c->where('name', 'like', "%{$search}%"))
-                    ->orWhereHas('item', fn ($i) => $i->where('name', 'like', "%{$search}%")
+                    ->orWhereHas('items.item', fn ($i) => $i->where('name', 'like', "%{$search}%")
                         ->orWhere('code', 'like', "%{$search}%"));
             });
         });
@@ -80,7 +73,7 @@ class LoanController extends Controller
         $loans = $this->applySearch(
             $this->scopeVisible(
                 Loan::query()
-                    ->with(['creator', 'item'])
+                    ->with(['creator', 'items.item.category'])
                     ->when($request->status, fn ($q, $status) => $q->where('status', $status)),
                 $request
             ),
@@ -99,35 +92,57 @@ class LoanController extends Controller
     public function create(): View
     {
         return view('loans.create', [
-            'items' => Item::orderBy('name')->get(),
+            'items' => Item::with('category')->orderBy('name')->get(),
         ]);
     }
 
-    /** Tendik mengajukan peminjaman; peminjam = akun yang login, status awal pending */
+    /** Tendik mengajukan peminjaman banyak barang sekaligus; status awal pending */
     public function store(Request $request): RedirectResponse
     {
         $validated = $request->validate([
-            'item_id'   => ['required', 'exists:items,id'],
-            'quantity'  => ['required', 'integer', 'min:1'],
-            'loan_date' => ['required', 'date'],
+            'loan_date'        => ['required', 'date'],
+            'items'            => ['required', 'array', 'min:1'],
+            'items.*.item_id'  => ['required', 'distinct', 'exists:items,id'],
+            'items.*.quantity' => ['required', 'integer', 'min:1'],
+        ], [
+            'items.*.item_id.distinct' => 'Barang yang sama tidak boleh dipilih dua kali.',
+            'items.*.item_id.required' => 'Pilih barang.',
         ]);
 
-        $item = Item::findOrFail($validated['item_id']);
+        $rows = array_values($validated['items']);
+        $stocks = Item::whereIn('id', collect($rows)->pluck('item_id'))->get()->keyBy('id');
+        $errors = [];
 
-        if ($item->stock < 1) {
-            return back()->withInput()->withErrors(['item_id' => 'Stok barang ini habis.']);
+        foreach ($rows as $i => $row) {
+            $item = $stocks[$row['item_id']];
+
+            if ($item->stock < 1) {
+                $errors["items.$i.item_id"] = "Stok {$item->name} habis.";
+            } elseif ($row['quantity'] > $item->stock) {
+                $errors["items.$i.quantity"] = "Jumlah {$item->name} melebihi stok (tersisa {$item->stock} {$item->unit}).";
+            }
         }
 
-        if ($validated['quantity'] > $item->stock) {
-            return back()->withInput()->withErrors([
-                'quantity' => "Jumlah melebihi stok (tersisa {$item->stock} {$item->unit}).",
+        if ($errors) {
+            return back()->withInput()->withErrors($errors);
+        }
+
+        $loan = DB::transaction(function () use ($validated, $rows, $request) {
+            $loan = Loan::create([
+                'loan_date'  => $validated['loan_date'],
+                'created_by' => $request->user()->id,
+                'status'     => Loan::STATUS_PENDING,
             ]);
-        }
 
-        $loan = Loan::create($validated + [
-            'created_by' => $request->user()->id,
-            'status'     => Loan::STATUS_PENDING,
-        ]);
+            $loan->items()->createMany(
+                collect($rows)->map(fn ($r) => [
+                    'item_id'  => $r['item_id'],
+                    'quantity' => $r['quantity'],
+                ])->all()
+            );
+
+            return $loan;
+        });
 
         return redirect()
             ->route('loans.show', $loan)
@@ -138,7 +153,7 @@ class LoanController extends Controller
     {
         $this->authorizeLoan($request, $loan);
 
-        $loan->load(['creator', 'item', 'decider', 'sarpras', 'returner']);
+        $loan->load(['creator', 'items.item.category', 'decider', 'sarpras', 'returner']);
 
         $statuses = self::STATUSES;
 
@@ -147,7 +162,7 @@ class LoanController extends Controller
 
     /**
      * Sarpras memutuskan: approved / rejected / pending.
-     * Jika disetujui: stok dikurangi, nomor surat dibuat, dan data serah terima dicatat.
+     * Disetujui: stok SEMUA barang dikurangi (atau tidak sama sekali), nomor surat dibuat.
      */
     public function decide(Request $request, Loan $loan, HandoverLetterNumber $numbers): RedirectResponse
     {
@@ -178,15 +193,32 @@ class LoanController extends Controller
                 ];
 
                 if ($validated['decision'] === Loan::STATUS_APPROVED) {
-                    $item = Item::lockForUpdate()->findOrFail($loan->item_id);
+                    $loanItems = $loan->items()->get();
 
-                    if ($item->stock < $loan->quantity) {
+                    // kunci semua barang, urut id agar tidak saling kunci (deadlock)
+                    $stocks = Item::whereIn('id', $loanItems->pluck('item_id'))
+                        ->orderBy('id')
+                        ->lockForUpdate()
+                        ->get()
+                        ->keyBy('id');
+
+                    $short = [];
+                    foreach ($loanItems as $li) {
+                        $item = $stocks[$li->item_id];
+                        if ($item->stock < $li->quantity) {
+                            $short[] = "{$item->name} (butuh {$li->quantity}, tersisa {$item->stock} {$item->unit})";
+                        }
+                    }
+
+                    if ($short) {
                         throw new RuntimeException(
-                            "Stok {$item->name} tidak cukup (tersisa {$item->stock} {$item->unit}). Tolak atau pending peminjaman ini."
+                            'Stok tidak cukup: '.implode('; ', $short).'. Tolak atau pending peminjaman ini.'
                         );
                     }
 
-                    $item->decrement('stock', $loan->quantity);
+                    foreach ($loanItems as $li) {
+                        $stocks[$li->item_id]->decrement('stock', $li->quantity);
+                    }
 
                     $data['handover_letter_number'] = $numbers->generate(now());
                     $data['sarpras_id'] = $request->user()->id;
@@ -213,8 +245,8 @@ class LoanController extends Controller
     }
 
     /**
-     * Tendik: daftar barang miliknya yang bisa diajukan pengembaliannya.
-     * Sarpras: daftar pengajuan pengembalian yang menunggu keputusan.
+     * Tendik: pengajuan miliknya yang bisa dikembalikan.
+     * Sarpras: pengajuan pengembalian yang menunggu keputusan.
      */
     public function returns(Request $request): View
     {
@@ -225,7 +257,7 @@ class LoanController extends Controller
         $loans = $this->applySearch(
             $this->scopeVisible(
                 Loan::query()
-                    ->with(['creator', 'item'])
+                    ->with(['creator', 'items.item.category'])
                     ->whereIn('status', $statuses),
                 $request
             ),
@@ -238,7 +270,7 @@ class LoanController extends Controller
 
         $returnable = $this->scopeVisible(
             Loan::query()
-                ->with(['creator', 'item'])
+                ->with(['creator', 'items.item.category'])
                 ->whereIn('status', $statuses),
             $request
         )
@@ -249,7 +281,7 @@ class LoanController extends Controller
         return view('loans.returns', compact('loans', 'returnable'));
     }
 
-    /** Tendik mengajukan pengembalian. Stok BELUM bertambah sampai sarpras menyetujui. */
+    /** Tendik mengajukan pengembalian seluruh isi pengajuan. Stok belum bertambah. */
     public function returnLoan(Request $request, Loan $loan): RedirectResponse
     {
         $validated = $request->validate([
@@ -287,7 +319,8 @@ class LoanController extends Controller
 
     /**
      * Sarpras memutuskan pengembalian.
-     * Disetujui: stok bertambah, status returned. Ditolak: kembali ke status dipinjam.
+     * Disetujui: stok semua barang bertambah, status returned.
+     * Ditolak: kembali ke status dipinjam.
      */
     public function decideReturn(Request $request, Loan $loan): RedirectResponse
     {
@@ -307,7 +340,17 @@ class LoanController extends Controller
                 }
 
                 if ($validated['decision'] === 'approved') {
-                    Item::lockForUpdate()->findOrFail($loan->item_id)->increment('stock', $loan->quantity);
+                    $loanItems = $loan->items()->get();
+
+                    $stocks = Item::whereIn('id', $loanItems->pluck('item_id'))
+                        ->orderBy('id')
+                        ->lockForUpdate()
+                        ->get()
+                        ->keyBy('id');
+
+                    foreach ($loanItems as $li) {
+                        $stocks[$li->item_id]->increment('stock', $li->quantity);
+                    }
 
                     $loan->update([
                         'status' => Loan::STATUS_RETURNED,
@@ -332,7 +375,7 @@ class LoanController extends Controller
         return redirect()
             ->route('loans.returns')
             ->with('success', $validated['decision'] === 'approved'
-                ? 'Pengembalian disetujui dan stok barang telah ditambahkan kembali.'
+                ? 'Pengembalian disetujui dan stok semua barang telah ditambahkan kembali.'
                 : 'Pengembalian ditolak. Peminjaman kembali berstatus dipinjam.');
     }
 
@@ -349,17 +392,13 @@ class LoanController extends Controller
                 ->with('error', 'Peminjaman yang sudah disetujui, dipinjam, atau dikembalikan tidak bisa dihapus.');
         }
 
-        $loan->delete();
+        $loan->delete(); // loan_items ikut terhapus (cascadeOnDelete)
 
         return redirect()
             ->route('loans.index')
             ->with('success', 'Data peminjaman berhasil dihapus.');
     }
 
-    /**
-     * Laporan peminjaman (bisa dicetak).
-     * status = "decided" menampilkan semua yang disetujui + ditolak.
-     */
     public function report(Request $request): View
     {
         $validated = $request->validate([
@@ -372,7 +411,7 @@ class LoanController extends Controller
         $status = $validated['status'] ?? null;
 
         $loans = Loan::query()
-            ->with(['creator', 'item.category', 'decider', 'sarpras'])
+            ->with(['creator', 'items.item.category', 'decider', 'sarpras'])
             ->when(
                 $validated['from'] ?? null,
                 fn ($q, $from) => $q->whereRaw('DATE(COALESCE(decided_at, loan_date)) >= ?', [$from])
@@ -405,9 +444,8 @@ class LoanController extends Controller
                 Loan::STATUS_RETURN_REQUESTED,
                 Loan::STATUS_RETURNED,
             ])
-            ->sum('quantity');
+            ->sum(fn ($loan) => $loan->items->sum('quantity'));
 
-        // Peminjam untuk filter laporan: akun yang pernah mengajukan peminjaman
         $borrowers = User::whereIn('id', Loan::query()->select('created_by'))
             ->orderBy('name')
             ->get();
