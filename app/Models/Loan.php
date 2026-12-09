@@ -21,7 +21,7 @@ class Loan extends Model
         'item_id',
         'quantity',
         'loan_date',
-        'created_by',
+        'created_by',   
         'status',
         'status_note',
         'decided_by',

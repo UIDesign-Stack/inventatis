@@ -76,7 +76,7 @@
 
                     <dl class="d-flex flex-wrap gap-4 mt-5 mb-0">
                         <div><dt class="fw-normal small inv-muted">Pencatatan</dt><dd class="font-display fs-5 fw-bold mb-0">Real-time</dd></div>
-                        <div><dt class="fw-normal small inv-muted">Akses</dt><dd class="font-display fs-5 fw-bold mb-0">Operator,Sarpras</dd></div>
+                        <div><dt class="fw-normal small inv-muted">Akses</dt><dd class="font-display fs-5 fw-bold mb-0">Operator,Sarpras,Tendik</dd></div>
                         <div><dt class="fw-normal small inv-muted">Laporan</dt><dd class="font-display fs-5 fw-bold mb-0">PDF</dd></div>
                     </dl>
                 </div>
